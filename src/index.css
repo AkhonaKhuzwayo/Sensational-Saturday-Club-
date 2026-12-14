@@ -3,3 +3,15 @@
 @theme {
   --font-cinzel: 'Cinzel', serif;
 }
+
+html, body, #root {
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+  max-width: 100%;
+  background-color: #0A0A0A;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+}

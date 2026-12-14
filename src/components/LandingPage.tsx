@@ -136,7 +136,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   ];
 
   return (
-    <div className="min-h-screen bg-[#0B0A09] text-[#F8F5F0] font-sans selection:bg-[#E5A93C] selection:text-[#0B0A09] overflow-x-hidden">
+    <div className="w-full max-w-full overflow-x-clip min-h-screen bg-[#0B0A09] text-[#F8F5F0] font-sans selection:bg-[#E5A93C] selection:text-[#0B0A09]">
       
       {/* 0. GLASSMORPHISM TOP NAVIGATION BAR */}
       <header className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${

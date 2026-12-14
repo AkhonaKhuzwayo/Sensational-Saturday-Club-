@@ -159,7 +159,7 @@ export default function App() {
 
   // Otherwise, display authenticated portal view with a "Back to Home" button in navbar
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#111827] font-sans selection:bg-[#F59E0B] selection:text-[#111827] relative overflow-x-hidden">
+    <div className="w-full max-w-full overflow-x-clip min-h-screen bg-[#F8FAFC] text-[#111827] font-sans selection:bg-[#F59E0B] selection:text-[#111827] relative">
       {/* Seamless Pure White Top Navbar */}
       <Navbar
         currentRole={currentRole}
