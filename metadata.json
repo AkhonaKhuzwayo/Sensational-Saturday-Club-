@@ -1,0 +1,6 @@
+{
+  "name": "Sensational Saturday Club",
+  "description": "Exclusive nightlife, dining club & VIP member redemption platform for South Africa",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
