@@ -431,23 +431,22 @@ export async function createAccountByRole(params: {
 export async function signInClubAccount(email: string, password: string) {
   assertOnlineAndConfigured();
   if (isSupabaseConfigured && supabase) {
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (!error && data.user) {
-        const prof = await fetchCurrentProfile();
-        if (prof) {
-          setLocal(STORAGE_KEYS.PROFILE, prof);
-          if (prof.venue_id) {
-            setLocal(STORAGE_KEYS.STAFF_VENUE, prof.venue_id);
-          }
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) {
+      throw new Error(error.message || "Unable to sign in with Supabase.");
+    }
+    if (data.user) {
+      const prof = await fetchCurrentProfile();
+      if (prof) {
+        setLocal(STORAGE_KEYS.PROFILE, prof);
+        if (prof.venue_id) {
+          setLocal(STORAGE_KEYS.STAFF_VENUE, prof.venue_id);
         }
-        return data;
       }
-    } catch (err) {
-      console.warn("Supabase signIn unreachable, falling back to local sign in:", err);
+      return data;
     }
   }
 
