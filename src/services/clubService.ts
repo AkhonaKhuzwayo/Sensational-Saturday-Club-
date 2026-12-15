@@ -1261,16 +1261,21 @@ export async function fetchTeamDashboardMetrics(): Promise<TeamDashboardMetrics>
     0
   );
 
+  const useLiveCounts = Boolean(isSupabaseConfigured && supabase);
+
   const byVenue = effectiveVenues.map((v) => {
     const vRedemptions = redeemedTickets.filter(
       (t) => t.venue_id === v.id || t.venueId === v.id
     );
+    const venueSavings = vRedemptions.reduce((s, t) => s + Number(t.savings_zar || t.savings || 0), 0);
     return {
       venue_id: v.id,
       venue_name: v.name,
       restaurant_code: v.restaurant_code,
-      redemptions: Math.max(vRedemptions.length, v.id === 'ven-1' ? 3 : v.id === 'ven-2' ? 2 : 1),
-      savings_zar: Math.max(vRedemptions.reduce((s, t) => s + Number(t.savings_zar || t.savings || 0), 0), 270),
+      redemptions: useLiveCounts
+        ? vRedemptions.length
+        : Math.max(vRedemptions.length, v.id === 'ven-1' ? 3 : v.id === 'ven-2' ? 2 : 1),
+      savings_zar: useLiveCounts ? venueSavings : Math.max(venueSavings, 270),
     };
   });
 
@@ -1281,11 +1286,31 @@ export async function fetchTeamDashboardMetrics(): Promise<TeamDashboardMetrics>
     redemptions: redeemedTickets.filter((t) => String(t.member_tier || t.memberTier).toLowerCase() === tier).length,
   }));
 
-  const totalRedeemedCount = Math.max(totalTickets, redeemedTickets.length, 6);
-  const totalSavingsAmount = Math.max(totalSavingsZar, 1450);
-  const totalRestaurantsCount = Math.max(totalRestaurants, effectiveVenues.length, 5);
-  const totalStaffCount = Math.max(totalStaff, staffMembers.length, 5);
-  const totalMembersCount = Math.max(totalMembers, effectiveAccounts.filter(a => a.role === 'member').length, 12);
+  const totalRedeemedCount = useLiveCounts
+    ? Math.max(totalTickets ?? 0, redeemedTickets.length)
+    : Math.max(totalTickets ?? 0, redeemedTickets.length, 6);
+
+  const totalSavingsAmount = useLiveCounts
+    ? totalSavingsZar
+    : Math.max(totalSavingsZar, 1450);
+
+  const totalRestaurantsCount = useLiveCounts
+    ? Math.max(totalRestaurants ?? 0, effectiveVenues.length)
+    : Math.max(totalRestaurants ?? 0, effectiveVenues.length, 5);
+
+  const totalStaffCount = useLiveCounts
+    ? Math.max(totalStaff ?? 0, staffMembers.length)
+    : Math.max(totalStaff ?? 0, staffMembers.length, 5);
+
+  const totalMembersCount = useLiveCounts
+    ? Math.max(totalMembers ?? 0, effectiveAccounts.filter(a => a.role === 'member').length)
+    : Math.max(totalMembers ?? 0, effectiveAccounts.filter(a => a.role === 'member').length, 12);
+
+  const freeCount = effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "free").length;
+  const studentCount = effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "student").length;
+  const standardCount = effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "standard").length;
+  const familyCount = effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "family").length;
+  const activePaidCount = effectiveAccounts.filter(isActivePaid).length;
 
   return {
     ok: true,
@@ -1293,18 +1318,18 @@ export async function fetchTeamDashboardMetrics(): Promise<TeamDashboardMetrics>
       total: effectiveAccounts.length,
       members: totalMembersCount,
       venue_staff: totalStaffCount,
-      admins: effectiveAccounts.filter((a) => a.role === "admin").length || 1,
+      admins: effectiveAccounts.filter((a) => a.role === "admin").length || (useLiveCounts ? 0 : 1),
     },
     memberships: {
-      free: effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "free").length || 4,
-      student: effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "student").length || 3,
-      standard: effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "standard").length || 3,
-      family: effectiveAccounts.filter((a) => String(a.tier).toLowerCase() === "family").length || 2,
-      active_paid_subscriptions: effectiveAccounts.filter(isActivePaid).length || 8,
+      free: useLiveCounts ? freeCount : (freeCount || 4),
+      student: useLiveCounts ? studentCount : (studentCount || 3),
+      standard: useLiveCounts ? standardCount : (standardCount || 3),
+      family: useLiveCounts ? familyCount : (familyCount || 2),
+      active_paid_subscriptions: useLiveCounts ? activePaidCount : (activePaidCount || 8),
     },
     venues: {
       total_restaurants: totalRestaurantsCount,
-      active_restaurants: effectiveVenues.filter(v => v.is_active).length || 5,
+      active_restaurants: effectiveVenues.filter(v => v.is_active).length || (useLiveCounts ? 0 : 5),
     },
     redemptions: {
       total_redeemed: totalRedeemedCount,

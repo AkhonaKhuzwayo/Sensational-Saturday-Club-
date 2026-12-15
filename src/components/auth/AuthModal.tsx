@@ -100,8 +100,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       await signInClubAccount(email, password);
       const profile = await fetchCurrentProfile();
+
+      if (profile?.role === 'admin') {
+        onSuccess('admin');
+        return;
+      }
+
+      if (roleType === 'admin') {
+        setErrorMsg('This account is not registered as an active Team Ops admin.');
+        return;
+      }
+
       const targetRole = profile?.role || roleType;
-      onSuccess(targetRole === 'venue_staff' ? 'venue_staff' : targetRole === 'admin' ? 'admin' : 'member');
+      onSuccess(
+        targetRole === 'venue_staff'
+          ? 'venue_staff'
+          : targetRole === 'admin'
+          ? 'admin'
+          : 'member'
+      );
     } catch (err: any) {
       setErrorMsg(err.message || 'Sign in failed. Check credentials.');
     } finally {
