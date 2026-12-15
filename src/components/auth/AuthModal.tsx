@@ -106,7 +106,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      if (roleType === 'admin') {
+      if ((roleType as string) === 'admin') {
         setErrorMsg('This account is not registered as an active Team Ops admin.');
         return;
       }
@@ -184,13 +184,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <label className="block text-[10px] uppercase font-mono text-[#B8AFA2]">
                 I am joining as...
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 
                 {/* User / Member */}
                 <button
                   type="button"
                   onClick={() => setRoleType('member')}
-                  className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                  className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between ${
                     roleType === 'member'
                       ? 'bg-gradient-to-br from-[#1C1113] to-[#3B2B1B]/40 border-[#E5A93C] text-[#F8F5F0] shadow-lg'
                       : 'bg-[#0E0E0E] border-[#3B2B1B] text-[#B8AFA2] hover:border-[#E5A93C]/40'
@@ -207,7 +207,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setRoleType('venue_staff')}
-                  className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                  className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between ${
                     roleType === 'venue_staff'
                       ? 'bg-gradient-to-br from-[#1C1113] to-[#3B2B1B]/40 border-[#E5A93C] text-[#F8F5F0] shadow-lg'
                       : 'bg-[#0E0E0E] border-[#3B2B1B] text-[#B8AFA2] hover:border-[#E5A93C]/40'
@@ -217,23 +217,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <div className="mt-2">
                     <p className="font-serif font-bold text-xs text-[#F8F5F0]">Staff</p>
                     <p className="text-[9px] text-[#B8AFA2] leading-tight mt-0.5">Verify venue passes</p>
-                  </div>
-                </button>
-
-                {/* Sensational Saturday Team */}
-                <button
-                  type="button"
-                  onClick={() => setRoleType('admin')}
-                  className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between ${
-                    roleType === 'admin'
-                      ? 'bg-gradient-to-br from-[#1C1113] to-[#3B2B1B]/40 border-[#E5A93C] text-[#F8F5F0] shadow-lg'
-                      : 'bg-[#0E0E0E] border-[#3B2B1B] text-[#B8AFA2] hover:border-[#E5A93C]/40'
-                  }`}
-                >
-                  <ShieldCheck className={`w-4 h-4 ${roleType === 'admin' ? 'text-[#E5A93C]' : 'text-[#B8AFA2]'}`} />
-                  <div className="mt-2">
-                    <p className="font-serif font-bold text-xs text-[#F8F5F0]">Team Ops</p>
-                    <p className="text-[9px] text-[#B8AFA2] leading-tight mt-0.5">Dashboard & metrics</p>
                   </div>
                 </button>
 

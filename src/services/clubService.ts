@@ -1975,3 +1975,143 @@ export function updateMemberTier(memberId: string, newTier: MembershipTier): Pro
   setLocal(STORAGE_KEYS.PROFILE, updatedProfile);
   return updatedProfile;
 }
+
+const CREDENTIALS_KEY = 'sat_club_user_credentials_v1';
+
+export function getStoredPasswordForEmail(email: string): string {
+  const creds = getLocal<Record<string, string>>(CREDENTIALS_KEY, {
+    'akhonakhuzwayo2005@gmail.com': 'admin2026',
+    'zola@thespacelounge.co.za': 'staff123',
+    'lethabo@example.co.za': 'member123',
+  });
+  return creds[email.toLowerCase()] || 'saturday2026';
+}
+
+export function storePasswordForEmail(email: string, pass: string): void {
+  const creds = getLocal<Record<string, string>>(CREDENTIALS_KEY, {
+    'akhonakhuzwayo2005@gmail.com': 'admin2026',
+    'zola@thespacelounge.co.za': 'staff123',
+    'lethabo@example.co.za': 'member123',
+  });
+  creds[email.toLowerCase()] = pass;
+  setLocal(CREDENTIALS_KEY, creds);
+}
+
+export async function adminCreateStaffAccount(params: {
+  fullName: string;
+  email: string;
+  password: string;
+  venueId: string;
+}): Promise<void> {
+  const { fullName, email, password, venueId } = params;
+  storePasswordForEmail(email, password);
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { full_name: fullName.trim(), signup_role: 'venue_staff', venue_id: venueId },
+        }
+      });
+      const userId = data.user?.id || `user-staff-${Date.now()}`;
+      const staffCode = `SS-STF-${userId.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase()}`;
+      await supabase.from('venue_staff').upsert({
+        user_id: userId,
+        venue_id: venueId,
+        full_name: fullName.trim(),
+        email: email.trim(),
+        staff_code: staffCode,
+        created_at: new Date().toISOString()
+      });
+    } catch (e) {
+      console.warn('Supabase staff creation warning:', e);
+    }
+  }
+
+  const profiles = getLocal<Profile[]>(STORAGE_KEYS.PROFILES, MOCK_PROFILES);
+  const newStaff: Profile = {
+    id: `staff-${Date.now()}`,
+    full_name: fullName.trim(),
+    fullName: fullName.trim(),
+    email: email.trim(),
+    role: 'venue_staff',
+    tier: 'free',
+    tier_expires_at: null,
+    student_verified: false,
+    total_saved_zar: 0,
+    savedSoFar: 0,
+    monthlyRedemptionsUsed: 0,
+    monthlyLimit: 1,
+    avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
+    joinedDate: '2026-01-01',
+    status: 'active',
+    is_flagged: false,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    venue_id: venueId,
+    staff_code: `SS-STF-${Date.now().toString().slice(-6)}`,
+    pass_code: `SS-STF-${Date.now().toString().slice(-6)}`,
+  };
+  setLocal(STORAGE_KEYS.PROFILES, [newStaff, ...profiles]);
+}
+
+export async function adminCreateMemberAccount(params: {
+  fullName: string;
+  email: string;
+  password: string;
+  tier: MembershipTier;
+}): Promise<void> {
+  const { fullName, email, password, tier } = params;
+  storePasswordForEmail(email, password);
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { full_name: fullName.trim(), signup_role: 'member', selected_tier: tier },
+        }
+      });
+      const userId = data.user?.id || `user-mem-${Date.now()}`;
+      const memberCode = `SS-MEM-${userId.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase()}`;
+      await supabase.from('members').upsert({
+        id: userId,
+        full_name: fullName.trim(),
+        email: email.trim(),
+        tier,
+        member_code: memberCode,
+        created_at: new Date().toISOString()
+      });
+    } catch (e) {
+      console.warn('Supabase member creation warning:', e);
+    }
+  }
+
+  const profiles = getLocal<Profile[]>(STORAGE_KEYS.PROFILES, MOCK_PROFILES);
+  const newMember: Profile = {
+    id: `prof-${Date.now()}`,
+    full_name: fullName.trim(),
+    fullName: fullName.trim(),
+    email: email.trim(),
+    role: 'member',
+    tier,
+    tier_expires_at: tier !== 'free' ? new Date(Date.now() + 86400000 * 30).toISOString() : null,
+    student_verified: tier === 'student',
+    total_saved_zar: 0,
+    savedSoFar: 0,
+    monthlyRedemptionsUsed: 0,
+    monthlyLimit: getTierMonthlyLimit(tier),
+    avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
+    joinedDate: '2026-01-01',
+    status: 'active',
+    is_flagged: false,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    pass_code: `SS-MEM-${Date.now().toString().slice(-6).toUpperCase()}`,
+    member_code: `SS-MEM-${Date.now().toString().slice(-6).toUpperCase()}`,
+  };
+  setLocal(STORAGE_KEYS.PROFILES, [newMember, ...profiles]);
+}

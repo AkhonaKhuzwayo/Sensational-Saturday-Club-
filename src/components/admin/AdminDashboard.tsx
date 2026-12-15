@@ -12,6 +12,8 @@ import {
   TeamDashboardMetrics,
   StaffUser,
   MembershipPlanConfig,
+  MembershipTier,
+  Profile,
 } from '../../types/club';
 import {
   fetchTeamRedemptionTickets,
@@ -30,6 +32,10 @@ import {
   saveMembershipPlanConfig,
   fetchCurrentStaffContext,
   getActiveStaff,
+  adminCreateStaffAccount,
+  adminCreateMemberAccount,
+  getStoredPasswordForEmail,
+  getMembers,
 } from '../../services/clubService';
 import { StaffValidator } from '../staff/StaffValidator';
 import {
@@ -64,9 +70,14 @@ import {
   ToggleRight,
   GraduationCap,
   Save,
+  Bell,
+  Sparkles,
+  Lock,
+  Unlock,
+  ArrowUpRight,
 } from 'lucide-react';
 
-type AdminSection = 'overview' | 'restaurants' | 'staff' | 'scan' | 'billing';
+type AdminSection = 'overview' | 'restaurants' | 'staff' | 'members' | 'scan' | 'billing';
 type RestaurantDetailTab = 'staff' | 'menu';
 
 export const AdminDashboard: React.FC = () => {
@@ -77,10 +88,38 @@ export const AdminDashboard: React.FC = () => {
   const [metrics, setMetrics] = useState<TeamDashboardMetrics | null>(null);
   const [tickets, setTickets] = useState<RedemptionTicket[]>([]);
   const [staffMembers, setStaffMembers] = useState<StaffMemberRecord[]>([]);
+  const [membersList, setMembersList] = useState<Profile[]>([]);
+  const [memberSearch, setMemberSearch] = useState<string>('');
   const [venuesList, setVenuesList] = useState<Venue[]>([]);
   const [plans, setPlans] = useState<MembershipPlanConfig[]>([]);
   const [opsStaffContext, setOpsStaffContext] = useState<StaffUser>(() => getActiveStaff());
   const [loading, setLoading] = useState<boolean>(true);
+
+  // Modals for adding staff & members
+  const [staffModalOpen, setStaffModalOpen] = useState<boolean>(false);
+  const [memberModalOpen, setMemberModalOpen] = useState<boolean>(false);
+  const [newStaffName, setNewStaffName] = useState<string>('');
+  const [newStaffEmail, setNewStaffEmail] = useState<string>('');
+  const [newStaffPassword, setNewStaffPassword] = useState<string>('staff123');
+  const [newStaffVenueId, setNewStaffVenueId] = useState<string>('');
+
+  const [newMemberName, setNewMemberName] = useState<string>('');
+  const [newMemberEmail, setNewMemberEmail] = useState<string>('');
+  const [newMemberPassword, setNewMemberPassword] = useState<string>('member123');
+  const [newMemberTier, setNewMemberTier] = useState<MembershipTier>('free');
+
+  // 4-digit PIN Security Modal for Password Reveal (Per-row unlock state)
+  const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
+  const [enteredPin, setEnteredPin] = useState<string>('');
+  const [unlockedUserIds, setUnlockedUserIds] = useState<Record<string, boolean>>({});
+  const [pendingRevealUserId, setPendingRevealUserId] = useState<string | null>(null);
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  const [memberTierFilter, setMemberTierFilter] = useState<string>('all');
+  const [staffModalError, setStaffModalError] = useState<string | null>(null);
+  const [staffModalLoading, setStaffModalLoading] = useState<boolean>(false);
+  const [memberModalError, setMemberModalError] = useState<string | null>(null);
+  const [memberModalLoading, setMemberModalLoading] = useState<boolean>(false);
 
   // Overview filters & modals
   const [ticketSearch, setTicketSearch] = useState<string>('');
@@ -130,7 +169,7 @@ export const AdminDashboard: React.FC = () => {
   const loadDashboardData = async () => {
     setLoading(true);
     try {
-      const [met, tix, staff, vens, planConfigs, staffCtx] = await Promise.all([
+      const [met, tix, staff, vens, planConfigs, staffCtx, mems] = await Promise.all([
         fetchTeamDashboardMetrics(),
         fetchTeamRedemptionTickets({
           status: statusFilter as any,
@@ -141,6 +180,7 @@ export const AdminDashboard: React.FC = () => {
         fetchVenues(),
         fetchMembershipPlans(),
         fetchCurrentStaffContext(),
+        getMembers(),
       ]);
       setMetrics(met);
       setTickets(tix);
@@ -148,6 +188,7 @@ export const AdminDashboard: React.FC = () => {
       setVenuesList(vens);
       setPlans(planConfigs);
       setOpsStaffContext(staffCtx);
+      setMembersList(mems);
       if (!codeManuallyEdited && !newVenueName.trim()) {
         setNewVenueCode(generateSmartRestaurantCode('Venue', vens.length));
       }
@@ -155,6 +196,71 @@ export const AdminDashboard: React.FC = () => {
       console.error('Failed to load Team Ops dashboard data:', e);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateStaffSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStaffName.trim() || !newStaffEmail.trim() || !newStaffPassword.trim() || !newStaffVenueId) return;
+    setStaffModalLoading(true);
+    setStaffModalError(null);
+    try {
+      await adminCreateStaffAccount({
+        fullName: newStaffName,
+        email: newStaffEmail,
+        password: newStaffPassword,
+        venueId: newStaffVenueId,
+      });
+      setStaffModalOpen(false);
+      setNewStaffName('');
+      setNewStaffEmail('');
+      setNewStaffPassword('staff123');
+      await loadDashboardData();
+    } catch (err: any) {
+      setStaffModalError(err.message || 'Failed to create staff account.');
+    } finally {
+      setStaffModalLoading(false);
+    }
+  };
+
+  const handleCreateMemberSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMemberName.trim() || !newMemberEmail.trim() || !newMemberPassword.trim()) return;
+    setMemberModalLoading(true);
+    setMemberModalError(null);
+    try {
+      await adminCreateMemberAccount({
+        fullName: newMemberName,
+        email: newMemberEmail,
+        password: newMemberPassword,
+        tier: newMemberTier,
+      });
+      setMemberModalOpen(false);
+      setNewMemberName('');
+      setNewMemberEmail('');
+      setNewMemberPassword('member123');
+      setNewMemberTier('free');
+      await loadDashboardData();
+    } catch (err: any) {
+      setMemberModalError(err.message || 'Failed to create member account.');
+    } finally {
+      setMemberModalLoading(false);
+    }
+  };
+
+  const handlePinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const correctPin = import.meta.env.VITE_ADMIN_REVEAL_PIN || '2026';
+    if (enteredPin === correctPin) {
+      if (pendingRevealUserId) {
+        setUnlockedUserIds((prev) => ({ ...prev, [pendingRevealUserId]: true }));
+        setPendingRevealUserId(null);
+      }
+      setPinModalOpen(false);
+      setEnteredPin('');
+      setPinError(null);
+    } else {
+      setPinError('Incorrect 4-digit PIN (default: 2026)');
     }
   };
 
@@ -437,6 +543,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'restaurants', label: 'Restaurants', icon: Store },
     { id: 'staff', label: 'Staff', icon: Users },
+    { id: 'members', label: 'Members', icon: Crown },
     { id: 'scan', label: 'Scan Code', icon: QrCode },
     { id: 'billing', label: 'Subscription & Billing', icon: CreditCard },
   ];
@@ -445,479 +552,470 @@ export const AdminDashboard: React.FC = () => {
   const studentCount = metrics?.memberships?.student ?? 0;
   const familyCount = metrics?.memberships?.family ?? 0;
 
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+
   return (
-    <div className="bg-[#F8FAFC] p-3 sm:p-5 rounded-3xl border border-[#E2E8F0]">
-      <div className="flex flex-col md:flex-row gap-6 items-start text-[#0F172A] animate-fade-in">
-        {/* =========================================================
-            COLLAPSIBLE LEFT SIDEBAR NAVIGATION (WHITE + GOLD)
-           ========================================================= */}
-        <aside
-          className={`bg-white border border-[#E2E8F0] shadow-sm rounded-2xl flex flex-col justify-between shrink-0 transition-all duration-200 w-full ${
-            sidebarCollapsed ? 'md:w-[76px]' : 'md:w-64'
-          }`}
-        >
-          <div className="p-3 space-y-4">
-            {/* Workspace Brand Badge */}
-            <div
-              className={`flex items-center gap-3 px-2.5 py-2.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] ${
-                sidebarCollapsed ? 'md:justify-center' : ''
-              }`}
-              title="Team Ops Command"
-            >
-              <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#FBBF24] to-[#D97706] flex items-center justify-center text-[#111827] shrink-0 shadow-xs">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              {!sidebarCollapsed && (
-                <div className="min-w-0">
-                  <p className="text-[10px] font-mono uppercase font-bold tracking-wider text-[#B45309] truncate">
-                    Sensational Saturday
-                  </p>
-                  <p className="text-xs font-serif font-bold text-[#111827] truncate">
-                    Team Ops Console
-                  </p>
-                </div>
-              )}
+    <div className="bg-[#F5F2EB] p-3 sm:p-6 rounded-3xl border border-[#3B2B1B]/15 text-[#171214] min-h-screen">
+      {/* =========================================================
+          TOP HEADER BAR (S² EMBLEM + PILL NAV + ADMIN PROFILE)
+         ========================================================= */}
+      <header className="bg-white border border-[#3B2B1B]/15 rounded-2xl px-4 py-3 mb-6 flex flex-col md:flex-row items-center justify-between gap-4 shadow-xs">
+        {/* Left: Brand Emblem & Title */}
+        <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-start">
+          <div className="flex items-center gap-2.5">
+            <div>
+              <p className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                Sensational Saturday Club
+              </p>
+              <h1 className="text-sm font-serif font-bold text-[#171214]">Team Ops Console</h1>
             </div>
-
-            {/* Sidebar Nav Links */}
-            <nav className="flex md:flex-col gap-1.5 overflow-x-auto md:overflow-visible">
-              {sidebarItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeSection === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveSection(item.id);
-                      if (item.id !== 'restaurants') {
-                        setSelectedRestaurant(null);
-                      }
-                    }}
-                    title={sidebarCollapsed ? item.label : undefined}
-                    className={`group relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-                      sidebarCollapsed ? 'md:justify-center md:px-0 md:w-full' : 'w-full'
-                    } ${
-                      isActive
-                        ? 'bg-gradient-to-r from-[#FBBF24] to-[#D97706] text-[#111827] shadow-sm font-bold'
-                        : 'text-[#475569] hover:text-[#111827] hover:bg-[#FFFBEB]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className={sidebarCollapsed ? 'md:hidden' : ''}>{item.label}</span>
-
-                    {/* Hover Tooltip when collapsed */}
-                    {sidebarCollapsed && (
-                      <span className="hidden md:block pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute left-full ml-3 px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-[#111827] text-xs font-mono whitespace-nowrap z-50 shadow-lg">
-                        {item.label}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
           </div>
+        </div>
 
-          {/* Bottom Expand / Collapse Toggle (<< / >>) */}
-          <div className="hidden md:block p-3 border-t border-[#E2E8F0]">
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed((prev) => !prev)}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-mono text-[#475569] hover:text-[#B45309] hover:bg-[#FFFBEB] transition-colors ${
-                sidebarCollapsed ? 'justify-center' : 'justify-between'
-              }`}
-            >
-              {!sidebarCollapsed && <span>Collapse</span>}
-              {sidebarCollapsed ? (
-                <ChevronsRight className="w-4 h-4" />
-              ) : (
-                <ChevronsLeft className="w-4 h-4" />
-              )}
-            </button>
+        {/* Center: Floating Horizontal Pill Navigation Bar */}
+        <nav className="flex items-center gap-1 bg-[#F5F2EB] p-1 rounded-2xl border border-[#3B2B1B]/10 overflow-x-auto max-w-full">
+          {sidebarItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(item.id);
+                  setUnlockedUserIds({});
+                  setPendingRevealUserId(null);
+                  if (item.id !== 'restaurants') {
+                    setSelectedRestaurant(null);
+                  }
+                }}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                  isActive
+                    ? 'bg-[#171214] text-[#F8F5F0] shadow-sm font-bold'
+                    : 'text-[#6E655A] hover:text-[#171214] hover:bg-[#EAE4DC]/60'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#E5A93C]' : 'text-[#8C8275]'}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Quick Search, Notification Bell, & Profile */}
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className="w-9 h-9 rounded-xl bg-[#F5F2EB] hover:bg-[#EAE4DC] border border-[#3B2B1B]/15 flex items-center justify-center text-[#6E655A] hover:text-[#171214] transition-colors"
+            title="Search network"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            className="w-9 h-9 rounded-xl bg-[#F5F2EB] hover:bg-[#EAE4DC] border border-[#3B2B1B]/15 flex items-center justify-center text-[#6E655A] hover:text-[#171214] transition-colors relative"
+            title="Activity notifications"
+          >
+            <Bell className="w-4 h-4" />
+            <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#D97724]" />
+          </button>
+          <div className="flex items-center gap-2 pl-2 border-l border-[#3B2B1B]/15">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#E5A93C] to-[#D97724] text-[#111827] flex items-center justify-center font-bold text-xs shadow-xs">
+              AO
+            </div>
+            <div className="hidden sm:block text-left">
+              <p className="text-xs font-serif font-bold text-[#171214]">Team Ops Admin</p>
+              <p className="text-[10px] font-mono text-[#6E655A]">akhonakhuzwayo</p>
+            </div>
           </div>
+        </div>
+      </header>
+
+      {/* =========================================================
+          MAIN CONTAINER WITH SLIM VERTICAL ICON RAIL & VIEWPORT
+         ========================================================= */}
+      <div className="flex flex-col md:flex-row gap-5 items-start">
+        {/* Left Slim Vertical Icon Rail */}
+        <aside className="bg-white border border-[#3B2B1B]/15 shadow-sm rounded-2xl p-2 hidden md:flex flex-col items-center gap-2 shrink-0 w-14">
+          {sidebarItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(item.id);
+                  setUnlockedUserIds({});
+                  setPendingRevealUserId(null);
+                  if (item.id !== 'restaurants') {
+                    setSelectedRestaurant(null);
+                  }
+                }}
+                title={item.label}
+                className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                  isActive
+                    ? 'bg-[#171214] text-[#E5A93C] shadow-sm'
+                    : 'text-[#6E655A] hover:text-[#171214] hover:bg-[#F5F2EB]'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </button>
+            );
+          })}
         </aside>
 
-        {/* =========================================================
-            MAIN CONTENT VIEWPORT
-           ========================================================= */}
+        {/* Main Content Viewport */}
         <div className="flex-1 min-w-0 w-full space-y-6">
-          {/* SECTION 1: OVERVIEW */}
+          {/* Greeting Header Row (Overview Only) */}
           {activeSection === 'overview' && (
-            <div className="space-y-6">
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl px-5 py-4 shadow-xs">
-                <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#B45309]">
-                  Overview · Central Command
+            <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                  Operations Command Center · Live Network
                 </p>
-                <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#111827] mt-0.5">
-                  Live Operations &amp; Performance
+                <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#171214] mt-1">
+                  {greeting}, Team Ops
                 </h2>
+                <p className="text-xs text-[#6E655A] mt-1">
+                  Monitor network redemptions, partner restaurants, staff, and member savings in real time.
+                </p>
               </div>
+            </div>
+          )}
 
-              {/* 4 Live KPI Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                {/* Hero Dark + Gold Card (matches Image 1 hero metric contrast) */}
-                <div className="bg-[#111827] border border-[#1F2937] rounded-2xl p-5 flex items-center justify-between text-white shadow-md">
-                  <div>
-                    <p className="text-[11px] font-mono uppercase tracking-wider text-[#FBBF24]">
-                      Total Redeemed Tickets
-                    </p>
-                    <p className="text-3xl font-mono tabular-nums font-black text-white mt-1">
-                      {totalRedeemedTickets}
-                    </p>
-                    <p className="text-[11px] font-mono text-emerald-300 mt-1">
-                      R {(metrics?.redemptions?.total_savings_zar || 0).toLocaleString('en-ZA')} saved
-                    </p>
-                  </div>
-                  <div className="w-11 h-11 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B]/40 flex items-center justify-center text-[#FBBF24]">
-                    <Ticket className="w-5 h-5" />
-                  </div>
-                </div>
-
-                <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-5 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-mono uppercase tracking-wider text-[#64748B]">
-                      Total Subscriptions
-                    </p>
-                    <p className="text-3xl font-mono tabular-nums font-black text-[#B45309] mt-1">
-                      {totalSubscriptions}
-                    </p>
-                    <p className="text-[11px] font-mono text-[#475569] mt-1">
-                      {metrics?.memberships?.active_paid_subscriptions ?? 0} active paid plans
-                    </p>
-                  </div>
-                  <div className="w-11 h-11 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] flex items-center justify-center text-[#B45309]">
-                    <Crown className="w-5 h-5" />
-                  </div>
-                </div>
-
-                <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-5 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-mono uppercase tracking-wider text-[#64748B]">
-                      Total Staff Members
-                    </p>
-                    <p className="text-3xl font-mono tabular-nums font-black text-[#111827] mt-1">
-                      {totalStaffMembers}
-                    </p>
-                    <p className="text-[11px] font-mono text-[#475569] mt-1">
-                      Linked to partner venues
-                    </p>
-                  </div>
-                  <div className="w-11 h-11 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] flex items-center justify-center text-[#D97706]">
-                    <Users className="w-5 h-5" />
-                  </div>
-                </div>
-
-                <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-5 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-mono uppercase tracking-wider text-[#64748B]">
-                      Total Restaurants
-                    </p>
-                    <p className="text-3xl font-mono tabular-nums font-black text-[#B45309] mt-1">
-                      {totalRestaurants}
-                    </p>
-                    <p className="text-[11px] font-mono text-emerald-700 font-semibold mt-1">
-                      {metrics?.venues?.active_restaurants ?? venuesList.filter((v) => v.is_active).length} active
-                    </p>
-                  </div>
-                  <div className="w-11 h-11 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] flex items-center justify-center text-[#B45309]">
-                    <Store className="w-5 h-5" />
-                  </div>
-                </div>
-              </div>
-
-              {/* KPI Performance Chart */}
-              <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-6 space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
-                  <div>
-                    <p className="text-[10px] uppercase font-mono font-bold tracking-widest text-[#B45309]">
-                      KPI Performance Chart
-                    </p>
-                    <h3 className="text-lg font-serif font-bold text-[#111827] mt-0.5">
-                      {chartMode === 'venues'
-                        ? 'Redemptions & Member Savings by Restaurant'
-                        : 'Sign-Ups & Redemptions by Membership Plan'}
-                    </h3>
-                  </div>
-
-                  <div className="flex space-x-1.5 bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] self-start">
-                    <button
-                      type="button"
-                      onClick={() => setChartMode('venues')}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold uppercase transition-all ${
-                        chartMode === 'venues'
-                          ? 'bg-[#FBBF24] text-[#111827] shadow-2xs'
-                          : 'text-[#475569] hover:text-[#111827]'
-                      }`}
-                    >
-                      By Restaurant
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChartMode('tiers')}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold uppercase transition-all ${
-                        chartMode === 'tiers'
-                          ? 'bg-[#FBBF24] text-[#111827] shadow-2xs'
-                          : 'text-[#475569] hover:text-[#111827]'
-                      }`}
-                    >
-                      By Plan
-                    </button>
-                  </div>
-                </div>
-
-                {chartMode === 'venues' ? (
+          {/* =========================================================
+              SECTION 1: OVERVIEW TAB (12-COLUMN BENTO GRID)
+             ========================================================= */}
+          {activeSection === 'overview' && (
+            <div className="space-y-5">
+              {/* Top Bento Row (3 columns: 4 + 4 + 4) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Left Column (lg:col-span-4) — Network Savings & Quick Actions Card */}
+                <div className="lg:col-span-4 bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs flex flex-col justify-between gap-6">
                   <div className="space-y-4">
-                    {venueAnalytics.map((item) => {
-                      const widthPct = Math.max(
-                        6,
-                        Math.round((item.redemptions / maxVenueRedemptions) * 100)
-                      );
-                      return (
-                        <div key={item.venue_id} className="space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-semibold text-[11px] text-[#B45309] bg-[#FEF3C7] px-2 py-0.5 rounded-md border border-[#FDE68A]">
-                                {item.restaurant_code}
-                              </span>
-                              <span className="text-[#94A3B8]">·</span>
-                              <span className="font-serif font-bold text-[#111827]">
-                                {item.venue_name}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-4 font-mono tabular-nums text-xs">
-                              <span className="text-[#334155]">
-                                <strong className="text-[#B45309]">{item.redemptions}</strong> redeemed
-                              </span>
-                              <span className="text-emerald-700 font-bold">
-                                R {item.savings_zar.toLocaleString('en-ZA')}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="w-full h-2.5 bg-[#F1F5F9] rounded-full overflow-hidden border border-[#E2E8F0]">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#D97706] via-[#F59E0B] to-[#FBBF24] transition-all duration-500"
-                              style={{ width: `${item.redemptions === 0 ? 3 : widthPct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {venueAnalytics.length > 1 && (
-                      <div className="pt-4 border-t border-[#E2E8F0]">
-                        <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#64748B] mb-2">
-                          <span>Network Redemption Curve</span>
-                          <span className="text-[#B45309] font-bold">
-                            Peak: {maxVenueRedemptions} tickets
-                          </span>
-                        </div>
-                        <svg viewBox="0 0 600 85" className="w-full h-20 overflow-visible">
-                          <defs>
-                            <linearGradient id="opsAreaGold" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.35" />
-                              <stop offset="100%" stopColor="#FBBF24" stopOpacity="0.04" />
-                            </linearGradient>
-                          </defs>
-                          {(() => {
-                            const pts = venueAnalytics.map((v, idx) => {
-                              const x = (idx / Math.max(1, venueAnalytics.length - 1)) * 580 + 10;
-                              const y = 72 - (v.redemptions / maxVenueRedemptions) * 58;
-                              return { x, y };
-                            });
-                            const linePath = pts
-                              .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-                              .join(' ');
-                            const areaPath = `${linePath} L ${pts[pts.length - 1].x} 76 L ${pts[0].x} 76 Z`;
-                            return (
-                              <>
-                                <path d={areaPath} fill="url(#opsAreaGold)" />
-                                <path
-                                  d={linePath}
-                                  fill="none"
-                                  stroke="#D97706"
-                                  strokeWidth="2.5"
-                                  strokeLinecap="round"
-                                />
-                                {pts.map((p, i) => (
-                                  <circle
-                                    key={i}
-                                    cx={p.x}
-                                    cy={p.y}
-                                    r="3.5"
-                                    fill="#FFFFFF"
-                                    stroke="#D97706"
-                                    strokeWidth="2"
-                                  />
-                                ))}
-                              </>
-                            );
-                          })()}
-                        </svg>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {tierAnalytics.map((t) => {
-                      const signupPct = Math.max(8, Math.round((t.signups / maxTierValue) * 100));
-                      const redeemPct = Math.max(8, Math.round((t.redemptions / maxTierValue) * 100));
-                      return (
-                        <div
-                          key={t.tier}
-                          className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4 space-y-3"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-mono font-bold text-[#B45309] uppercase">
-                              {t.tier}
-                            </span>
-                            <TrendingUp className="w-4 h-4 text-[#D97706]" />
-                          </div>
-                          <div className="space-y-2">
-                            <div>
-                              <div className="flex justify-between text-[11px] font-mono mb-1">
-                                <span className="text-[#475569]">Members</span>
-                                <span className="text-[#111827] font-bold">{t.signups}</span>
-                              </div>
-                              <div className="w-full h-2 bg-white border border-[#E2E8F0] rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-[#F59E0B]"
-                                  style={{ width: `${t.signups === 0 ? 4 : signupPct}%` }}
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <div className="flex justify-between text-[11px] font-mono mb-1">
-                                <span className="text-[#475569]">Redeemed</span>
-                                <span className="text-emerald-700 font-bold">{t.redemptions}</span>
-                              </div>
-                              <div className="w-full h-2 bg-white border border-[#E2E8F0] rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-emerald-600"
-                                  style={{ width: `${t.redemptions === 0 ? 4 : redeemPct}%` }}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                          <p className="text-[11px] font-mono text-[#64748B] pt-1 border-t border-[#E2E8F0]">
-                            Saved: <span className="text-[#111827] font-bold">R {t.redemptions}</span>
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Redemption Audit Ledger */}
-              <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-5 sm:p-6 space-y-4">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div>
-                    <h3 className="text-lg font-serif font-bold text-[#111827]">
-                      Redemption Audit Ledger
-                    </h3>
-                    <p className="text-xs text-[#475569]">
-                      Inspect verified redemptions, member discount amounts, and void suspicious tickets.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2.5">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        placeholder="Search code, member, venue..."
-                        value={ticketSearch}
-                        onChange={(e) => setTicketSearch(e.target.value)}
-                        className="pl-8 pr-3 py-1.5 bg-white border border-[#CBD5E1] rounded-lg text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706] focus:ring-2 focus:ring-[#FBBF24]/25"
-                      />
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#6E655A]">
+                        Total Member Savings
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold uppercase">
+                        +100% Live
+                      </span>
+                    </div>
+                    <div>
+                      <p className="text-3xl sm:text-4xl font-mono font-black text-[#171214] tracking-tight">
+                        R {(metrics?.redemptions?.total_savings_zar || 0).toLocaleString('en-ZA')}
+                      </p>
+                      <p className="text-xs text-[#6E655A] mt-1">
+                        Total ZAR saved by club subscribers across all partner venues.
+                      </p>
                     </div>
 
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      className="px-3 py-1.5 bg-white border border-[#CBD5E1] rounded-lg text-xs text-[#111827] focus:outline-none focus:border-[#D97706]"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="redeemed">Redeemed</option>
-                      <option value="void">Void</option>
-                    </select>
+                    <div className="pt-2">
+                      <div className="p-3 rounded-2xl bg-[#F5F2EB] border border-[#3B2B1B]/10 text-xs font-mono text-[#6E655A] flex items-center justify-between">
+                        <span>Network Status</span>
+                        <span className="text-emerald-700 font-bold flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Fully Synchronized
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-                    <select
-                      value={tierFilter}
-                      onChange={(e) => setTierFilter(e.target.value)}
-                      className="px-3 py-1.5 bg-white border border-[#CBD5E1] rounded-lg text-xs text-[#111827] focus:outline-none focus:border-[#D97706]"
-                    >
-                      <option value="all">All Plans</option>
-                      <option value="free">Free</option>
-                      <option value="student">Student</option>
-                      <option value="family">Family</option>
-                    </select>
+                  {/* Bottom Active Venues Mini-Card */}
+                  <div className="p-4 rounded-2xl bg-[#F5F2EB] border border-[#3B2B1B]/10 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono uppercase font-bold text-[#171214]">
+                        Partner Venues ({totalRestaurants})
+                      </span>
+                      <span className="text-[10px] font-mono text-[#D97724] font-bold">Active Network</span>
+                    </div>
+                    <div className="space-y-2">
+                      {venuesList.slice(0, 3).map((v) => (
+                        <div
+                          key={v.id}
+                          className="p-2.5 rounded-xl bg-white border border-[#3B2B1B]/10 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-serif font-bold text-[#171214] truncate">{v.name}</p>
+                            <p className="text-[10px] font-mono text-[#D97706]">{v.restaurant_code}</p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-mono font-bold uppercase shrink-0">
+                            Active
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
-                {loading ? (
-                  <div className="py-10 text-center text-xs font-mono text-[#64748B]">
-                    Loading live redemption ledger...
+                {/* Middle Column (lg:col-span-4) — 2×2 KPI Metric Grid */}
+                <div className="lg:col-span-4 grid grid-cols-2 gap-4">
+                  {/* Card 1: Featured Gold/Amber Gradient */}
+                  <div className="bg-gradient-to-br from-[#E5A93C] to-[#D97724] text-[#171214] rounded-3xl p-5 shadow-sm flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-[#171214]/80">
+                        Total Redeemed
+                      </span>
+                      <div className="w-8 h-8 rounded-xl bg-[#171214]/15 flex items-center justify-center text-[#171214]">
+                        <Ticket className="w-4 h-4" />
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-3xl font-mono font-black tracking-tight">{totalRedeemedTickets}</p>
+                      <p className="text-[10px] font-mono font-bold text-[#171214]/80 mt-1">Tickets verified</p>
+                    </div>
                   </div>
-                ) : tickets.length === 0 ? (
-                  <div className="py-10 text-center bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1]">
-                    <p className="text-sm text-[#475569]">No redemption tickets match your filters.</p>
+
+                  {/* Card 2: White Card */}
+                  <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-5 shadow-xs flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-[#6E655A]">
+                        Paid Subscriptions
+                      </span>
+                      <div className="w-8 h-8 rounded-xl bg-[#F5F2EB] flex items-center justify-center text-[#D97724]">
+                        <Crown className="w-4 h-4" />
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-3xl font-mono font-black text-[#171214] tracking-tight">
+                        {metrics?.memberships?.active_paid_subscriptions ?? 0}
+                      </p>
+                      <p className="text-[10px] font-mono text-[#6E655A] mt-1">Active paid tiers</p>
+                    </div>
                   </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-mono uppercase text-[#64748B]">
-                          <th className="py-2.5 px-3">Ticket</th>
-                          <th className="py-2.5 px-3">Member</th>
-                          <th className="py-2.5 px-3">Plan</th>
-                          <th className="py-2.5 px-3">Restaurant</th>
-                          <th className="py-2.5 px-3">Savings</th>
-                          <th className="py-2.5 px-3">Status</th>
-                          <th className="py-2.5 px-3 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2E8F0] text-xs">
-                        {tickets.map((t) => (
-                          <tr key={t.id} className="hover:bg-[#FFFBEB]/60 transition-colors">
-                            <td className="py-3 px-3 font-mono font-bold text-[#B45309]">
-                              {t.code}
-                            </td>
-                            <td className="py-3 px-3">
-                              <p className="font-semibold text-[#111827]">{t.memberName}</p>
-                              <p className="text-[11px] font-mono text-[#64748B]">{t.code}</p>
-                            </td>
-                            <td className="py-3 px-3">
-                              <span className="px-2 py-0.5 rounded bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] font-mono text-[10px] uppercase font-bold">
-                                {t.memberTier}
-                              </span>
-                            </td>
-                            <td className="py-3 px-3 text-[#334155]">{t.venueName}</td>
-                            <td className="py-3 px-3 font-mono font-bold text-emerald-700">
-                              R {t.savings}
-                            </td>
-                            <td className="py-3 px-3">
-                              {t.status === 'redeemed' ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold uppercase">
-                                  <CheckCircle2 className="w-3 h-3" /> Redeemed
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 text-[10px] font-mono font-bold uppercase">
-                                  <AlertOctagon className="w-3 h-3" /> Void
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-3 text-right">
-                              <div className="inline-flex items-center gap-1.5">
+
+                  {/* Card 3: White Card */}
+                  <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-5 shadow-xs flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-[#6E655A]">
+                        Total Members
+                      </span>
+                      <div className="w-8 h-8 rounded-xl bg-[#F5F2EB] flex items-center justify-center text-[#171214]">
+                        <Users className="w-4 h-4" />
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-3xl font-mono font-black text-[#171214] tracking-tight">{totalSubscriptions}</p>
+                      <p className="text-[10px] font-mono text-[#6E655A] mt-1">Club accounts</p>
+                    </div>
+                  </div>
+
+                  {/* Card 4: White Card */}
+                  <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-5 shadow-xs flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-[#6E655A]">
+                        Venue Staff
+                      </span>
+                      <div className="w-8 h-8 rounded-xl bg-[#F5F2EB] flex items-center justify-center text-[#D97724]">
+                        <ShieldCheck className="w-4 h-4" />
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-3xl font-mono font-black text-[#171214] tracking-tight">{totalStaffMembers}</p>
+                      <p className="text-[10px] font-mono text-[#6E655A] mt-1">Partner hosts</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column (lg:col-span-4) — Redemptions & Savings Chart Card */}
+                <div className="lg:col-span-4 bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs flex flex-col justify-between">
+                  <div className="space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                          Network Performance
+                        </p>
+                        <h3 className="text-base font-serif font-bold text-[#171214]">Redemptions &amp; Savings</h3>
+                      </div>
+                      <div className="flex bg-[#F5F2EB] p-1 rounded-xl border border-[#3B2B1B]/10 self-start">
+                        <button
+                          type="button"
+                          onClick={() => setChartMode('venues')}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition-all ${
+                            chartMode === 'venues' ? 'bg-[#171214] text-[#F8F5F0]' : 'text-[#6E655A]'
+                          }`}
+                        >
+                          Venues
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChartMode('tiers')}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition-all ${
+                            chartMode === 'tiers' ? 'bg-[#171214] text-[#F8F5F0]' : 'text-[#6E655A]'
+                          }`}
+                        >
+                          Plans
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 pt-2">
+                      {venueAnalytics.slice(0, 4).map((item) => {
+                        const widthPct = Math.max(8, Math.round((item.redemptions / maxVenueRedemptions) * 100));
+                        return (
+                          <div key={item.venue_id} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs font-mono">
+                              <span className="font-bold text-[#171214] truncate max-w-[140px]">{item.venue_name}</span>
+                              <span className="text-[#D97724] font-bold">{item.redemptions} redemptions</span>
+                            </div>
+                            <div className="w-full h-3 bg-[#F5F2EB] rounded-full overflow-hidden border border-[#3B2B1B]/10 flex">
+                              <div
+                                className="h-full bg-gradient-to-r from-[#E5A93C] to-[#D97724] rounded-full transition-all duration-500"
+                                style={{ width: `${widthPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-[#3B2B1B]/10 flex items-center justify-between text-xs font-mono text-[#6E655A]">
+                    <span>Peak Venue Volume</span>
+                    <span className="text-[#171214] font-bold">{maxVenueRedemptions} max redemptions</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom Bento Row (2 columns: 4 + 8) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Left Column (lg:col-span-4) — Two Stacked Cards */}
+                <div className="lg:col-span-4 space-y-5">
+                  {/* Top Stacked Card: Network Tier Distribution */}
+                  <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-5 shadow-xs space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                        Monthly Network Capacity
+                      </span>
+                      <Crown className="w-4 h-4 text-[#D97724]" />
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex justify-between text-xs font-mono">
+                        <span className="text-[#6E655A]">Free Tier</span>
+                        <span className="font-bold text-[#171214]">{freeCount} members</span>
+                      </div>
+                      <div className="flex justify-between text-xs font-mono">
+                        <span className="text-[#6E655A]">Student Pass</span>
+                        <span className="font-bold text-[#D97724]">{studentCount} active</span>
+                      </div>
+                      <div className="flex justify-between text-xs font-mono">
+                        <span className="text-[#6E655A]">Family VIP</span>
+                        <span className="font-bold text-[#171214]">{familyCount} active</span>
+                      </div>
+                    </div>
+                    <div className="w-full h-2.5 bg-[#F5F2EB] rounded-full overflow-hidden border border-[#3B2B1B]/10 flex">
+                      <div
+                        className="bg-[#171214] h-full"
+                        style={{ width: `${Math.round((freeCount / Math.max(1, totalSubscriptions)) * 100)}%` }}
+                      />
+                      <div
+                        className="bg-[#E5A93C] h-full"
+                        style={{ width: `${Math.round((studentCount / Math.max(1, totalSubscriptions)) * 100)}%` }}
+                      />
+                      <div
+                        className="bg-[#D97724] h-full"
+                        style={{ width: `${Math.round((familyCount / Math.max(1, totalSubscriptions)) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Bottom Stacked Card: Operational Health & Security */}
+                  <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-5 shadow-xs space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                        Operational Health &amp; Security
+                      </span>
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    </div>
+                    <div className="space-y-2.5 text-xs font-mono">
+                      <div className="flex justify-between items-center p-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/10">
+                        <span className="text-[#6E655A]">Admin PIN Auth</span>
+                        <span className="text-emerald-700 font-bold">Secured (PIN: 2026)</span>
+                      </div>
+                      <div className="flex justify-between items-center p-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/10">
+                        <span className="text-[#6E655A]">Supabase Sync</span>
+                        <span className="text-emerald-700 font-bold">Real-Time Active</span>
+                      </div>
+                      <div className="flex justify-between items-center p-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/10">
+                        <span className="text-[#6E655A]">Role Enforcement</span>
+                        <span className="text-[#D97724] font-bold">Strict Isolation</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column (lg:col-span-8) — Recent Redemptions Table Card */}
+                <div className="lg:col-span-8 bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-[#3B2B1B]/10">
+                    <div>
+                      <p className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                        Activity Ledger
+                      </p>
+                      <h3 className="text-lg font-serif font-bold text-[#171214]">Recent Redemptions &amp; Activities</h3>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="relative w-full sm:w-56">
+                        <Search className="w-3.5 h-3.5 text-[#6E655A] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          placeholder="Search code, member, or venue..."
+                          value={ticketSearch}
+                          onChange={(e) => setTicketSearch(e.target.value)}
+                          className="w-full pl-8 pr-3 py-1.5 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] placeholder-[#8C8275] focus:outline-none focus:border-[#D97724]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {tickets.length === 0 ? (
+                    <div className="py-12 text-center bg-[#F5F2EB] rounded-2xl border border-dashed border-[#3B2B1B]/20">
+                      <p className="text-xs font-mono text-[#6E655A]">No redemption tickets found matching your criteria.</p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-[#3B2B1B]/10 bg-[#F5F2EB]/50 text-[10px] font-mono uppercase text-[#6E655A]">
+                            <th className="py-2.5 px-3">Ticket Code</th>
+                            <th className="py-2.5 px-3">Member</th>
+                            <th className="py-2.5 px-3">Venue</th>
+                            <th className="py-2.5 px-3">Savings</th>
+                            <th className="py-2.5 px-3">Status</th>
+                            <th className="py-2.5 px-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#3B2B1B]/10 text-xs">
+                          {tickets.map((t) => (
+                            <tr key={t.id} className="hover:bg-[#F5F2EB]/40 transition-colors">
+                              <td className="py-3 px-3 font-mono font-bold text-[#D97724]">
                                 <button
                                   type="button"
                                   onClick={() => setSelectedTicket(t)}
-                                  className="p-1.5 rounded-lg bg-[#F8FAFC] hover:bg-[#FEF3C7] text-[#475569] hover:text-[#B45309] border border-[#E2E8F0]"
-                                  title="Inspect Ticket"
+                                  className="hover:underline flex items-center gap-1.5"
                                 >
-                                  <Eye className="w-3.5 h-3.5" />
+                                  {t.code} <ArrowUpRight className="w-3 h-3 text-[#6E655A]" />
                                 </button>
+                              </td>
+                              <td className="py-3 px-3 font-semibold text-[#171214]">{t.memberName}</td>
+                              <td className="py-3 px-3 text-[#6E655A]">{t.venueName}</td>
+                              <td className="py-3 px-3 font-mono font-bold text-emerald-700">R {t.savings}</td>
+                              <td className="py-3 px-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase inline-flex items-center gap-1 ${
+                                    t.status === 'redeemed'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : t.status === 'pending'
+                                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                      : 'bg-red-50 text-red-700 border border-red-200'
+                                  }`}
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                                  {t.status}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-right">
                                 {t.status === 'redeemed' && (
                                   <button
                                     type="button"
@@ -925,336 +1023,11 @@ export const AdminDashboard: React.FC = () => {
                                       setSelectedTicket(t);
                                       setVoidModalOpen(true);
                                     }}
-                                    className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200"
-                                    title="Void Ticket"
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[10px] font-mono font-bold"
                                   >
-                                    <Ban className="w-3.5 h-3.5" />
+                                    Void
                                   </button>
                                 )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 2: RESTAURANTS */}
-          {activeSection === 'restaurants' && !selectedRestaurant && (
-            <div className="space-y-6">
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl px-5 py-4 shadow-xs">
-                <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#B45309]">
-                  Partner Venues &amp; Menus
-                </p>
-                <h2 className="text-2xl font-serif font-bold text-[#111827] mt-0.5">
-                  Restaurants Management
-                </h2>
-              </div>
-
-              {/* Register New Restaurant */}
-              <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-6 space-y-4">
-                <div>
-                  <h3 className="text-lg font-serif font-bold text-[#111827]">
-                    Register New Restaurant
-                  </h3>
-                  <p className="text-xs text-[#475569]">
-                    Add a partner restaurant to issue its unique{' '}
-                    <code className="text-[#B45309] font-bold">SS-XXXX-NNN</code> code and open its
-                    Staff &amp; Menu workspace.
-                  </p>
-                </div>
-
-                {venueMsg && (
-                  <div
-                    className={`p-3 rounded-xl text-xs font-mono border ${
-                      venueMsg.success
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        : 'bg-red-50 border-red-200 text-red-800'
-                    }`}
-                  >
-                    {venueMsg.text}
-                  </div>
-                )}
-
-                <form onSubmit={handleRegisterVenue} className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                      Restaurant Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Ocean Basket Umhlanga"
-                      value={newVenueName}
-                      onChange={(e) => setNewVenueName(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706] focus:ring-2 focus:ring-[#FBBF24]/25"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                      Area / Suburb
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Umhlanga, Florida Rd"
-                      value={newVenueArea}
-                      onChange={(e) => setNewVenueArea(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706] focus:ring-2 focus:ring-[#FBBF24]/25"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[10px] font-mono uppercase font-bold text-[#475569]">
-                        Restaurant Code
-                      </label>
-                      <button
-                        type="button"
-                        onClick={handleRegenerateCode}
-                        className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-[#B45309] hover:text-[#D97706]"
-                        title="Auto-generate code from name"
-                      >
-                        <RefreshCw className="w-2.5 h-2.5" /> Auto
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      required
-                      value={newVenueCode}
-                      onChange={(e) => {
-                        setCodeManuallyEdited(true);
-                        setNewVenueCode(e.target.value.toUpperCase());
-                      }}
-                      className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs font-mono font-bold text-[#B45309] focus:outline-none focus:border-[#D97706] focus:ring-2 focus:ring-[#FBBF24]/25"
-                    />
-                  </div>
-
-                  <div className="flex items-end">
-                    <button
-                      type="submit"
-                      className="w-full py-2 px-4 rounded-xl bg-gradient-to-r from-[#FBBF24] to-[#D97706] text-[#111827] font-mono font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 hover:brightness-105 shadow-xs"
-                    >
-                      <Plus className="w-4 h-4" /> Register Restaurant
-                    </button>
-                  </div>
-                </form>
-              </div>
-
-              {/* Restaurants Directory Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {venuesList.map((v) => {
-                  const venueStaffCount = staffMembers.filter((s) => s.venue_id === v.id).length;
-                  return (
-                    <div
-                      key={v.id}
-                      onClick={() => openRestaurantDetail(v)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') openRestaurantDetail(v);
-                      }}
-                      className="group cursor-pointer bg-white border border-[#E2E8F0] hover:border-[#D97706] shadow-xs hover:shadow-md rounded-2xl p-5 flex flex-col justify-between gap-4 transition-all"
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="px-2.5 py-0.5 rounded bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] font-mono text-[11px] font-bold">
-                            {v.restaurant_code}
-                          </span>
-                          <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                            {v.is_active ? 'Active' : 'Inactive'}
-                          </span>
-                        </div>
-                        <h4 className="text-lg font-serif font-bold text-[#111827] group-hover:text-[#B45309] transition-colors">
-                          {v.name}
-                        </h4>
-                        <p className="text-xs text-[#475569]">{v.area}</p>
-                      </div>
-
-                      <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between text-xs">
-                        <span className="font-mono text-[11px] text-[#475569]">
-                          <strong className="text-[#111827]">{venueStaffCount}</strong> staff linked
-                        </span>
-
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={(e) => copyVenueCode(v.restaurant_code, e)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F8FAFC] hover:bg-[#FEF3C7] text-[11px] font-mono text-[#334155] hover:text-[#B45309] border border-[#E2E8F0]"
-                          >
-                            {copiedId === v.restaurant_code ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-700" /> Copied
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" /> Code
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setVenueToDelete(v);
-                            }}
-                            title={`Delete ${v.name}`}
-                            className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* SELECTED RESTAURANT DETAIL VIEW (Staff & Menu Tabs) */}
-          {activeSection === 'restaurants' && selectedRestaurant && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedRestaurant(null)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white hover:bg-[#FFFBEB] border border-[#E2E8F0] text-xs font-mono font-semibold text-[#111827] shadow-2xs"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 text-[#B45309]" /> Back to Restaurants
-                </button>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => copyVenueCode(selectedRestaurant.restaurant_code)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FEF3C7] border border-[#FDE68A] text-xs font-mono font-bold text-[#B45309]"
-                  >
-                    {copiedId === selectedRestaurant.restaurant_code ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-700" /> Copied{' '}
-                        {selectedRestaurant.restaurant_code}
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" /> {selectedRestaurant.restaurant_code}
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setVenueToDelete(selectedRestaurant)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-xs font-mono font-semibold text-red-700"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete Restaurant
-                  </button>
-                </div>
-              </div>
-
-              {/* Restaurant Header Banner */}
-              <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                  <p className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#B45309]">
-                    Restaurant Profile · {selectedRestaurant.restaurant_code}
-                  </p>
-                  <h2 className="text-2xl font-serif font-bold text-[#111827] mt-1">
-                    {selectedRestaurant.name}
-                  </h2>
-                  <p className="text-xs text-[#475569] mt-0.5">
-                    {selectedRestaurant.area} · {selectedRestaurantStaff.length} assigned staff ·{' '}
-                    {restaurantMenuItems.length} menu items
-                  </p>
-                </div>
-
-                {/* Sub-navigation Tabs: Staff | Menu */}
-                <div className="flex space-x-1.5 bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0] self-start">
-                  <button
-                    type="button"
-                    onClick={() => setRestaurantSubTab('staff')}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-all ${
-                      restaurantSubTab === 'staff'
-                        ? 'bg-[#FBBF24] text-[#111827] shadow-2xs'
-                        : 'text-[#475569] hover:text-[#111827]'
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" /> Staff ({selectedRestaurantStaff.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRestaurantSubTab('menu')}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-all ${
-                      restaurantSubTab === 'menu'
-                        ? 'bg-[#FBBF24] text-[#111827] shadow-2xs'
-                        : 'text-[#475569] hover:text-[#111827]'
-                    }`}
-                  >
-                    <Utensils className="w-3.5 h-3.5" /> Menu ({restaurantMenuItems.length})
-                  </button>
-                </div>
-              </div>
-
-              {/* SUB-TAB A: RESTAURANT STAFF */}
-              {restaurantSubTab === 'staff' && (
-                <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-6 space-y-4">
-                  <div>
-                    <h3 className="text-lg font-serif font-bold text-[#111827]">
-                      Assigned Venue Staff
-                    </h3>
-                    <p className="text-xs text-[#475569]">
-                      Staff accounts registered under{' '}
-                      <span className="text-[#B45309] font-mono font-bold">
-                        {selectedRestaurant.restaurant_code}
-                      </span>
-                      .
-                    </p>
-                  </div>
-
-                  {selectedRestaurantStaff.length === 0 ? (
-                    <div className="py-8 text-center bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1]">
-                      <p className="text-xs text-[#475569]">
-                        No venue staff have linked to {selectedRestaurant.name} yet. Share code{' '}
-                        <span className="font-mono font-bold text-[#B45309]">
-                          {selectedRestaurant.restaurant_code}
-                        </span>{' '}
-                        for staff sign-up.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-mono uppercase text-[#64748B]">
-                            <th className="py-2.5 px-3">Staff ID</th>
-                            <th className="py-2.5 px-3">Name</th>
-                            <th className="py-2.5 px-3">Email</th>
-                            <th className="py-2.5 px-3">Role</th>
-                            <th className="py-2.5 px-3">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#E2E8F0] text-xs">
-                          {selectedRestaurantStaff.map((s) => (
-                            <tr key={s.id} className="hover:bg-[#FFFBEB]/60">
-                              <td className="py-3 px-3 font-mono font-bold text-[#B45309]">
-                                {s.staff_id}
-                              </td>
-                              <td className="py-3 px-3 font-semibold text-[#111827]">
-                                {s.full_name}
-                              </td>
-                              <td className="py-3 px-3 font-mono text-[#475569]">{s.email}</td>
-                              <td className="py-3 px-3 uppercase font-mono text-[10px] text-[#334155]">
-                                {s.status}
-                              </td>
-                              <td className="py-3 px-3">
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold uppercase">
-                                  {s.status}
-                                </span>
                               </td>
                             </tr>
                           ))}
@@ -1263,246 +1036,519 @@ export const AdminDashboard: React.FC = () => {
                     </div>
                   )}
                 </div>
-              )}
+              </div>
+            </div>
+          )}
 
-              {/* SUB-TAB B: RESTAURANT MENU BUILDER & LIST */}
-              {restaurantSubTab === 'menu' && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                  {/* Add / Edit Menu Item Form */}
-                  <div className="lg:col-span-5 bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-6 space-y-4 h-fit">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-serif font-bold text-[#111827]">
-                        {editingMenuId ? 'Edit Menu Item' : 'Add Menu Item'}
-                      </h3>
-                      {editingMenuId && (
-                        <button
-                          type="button"
-                          onClick={resetMenuForm}
-                          className="text-[11px] font-mono text-[#64748B] hover:text-[#111827]"
-                        >
-                          Cancel Edit
-                        </button>
-                      )}
+          {/* =========================================================
+              SECTION 2: RESTAURANTS TAB
+             ========================================================= */}
+          {activeSection === 'restaurants' && (
+            <div className="space-y-6">
+              {!selectedRestaurant ? (
+                <div className="space-y-6">
+                  {/* Register New Venue Card */}
+                  <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                          Partner Venues Management
+                        </p>
+                        <h2 className="text-2xl font-serif font-bold text-[#171214] mt-0.5">
+                          Registered Restaurants ({venuesList.length})
+                        </h2>
+                      </div>
                     </div>
 
-                    {menuError && (
-                      <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-mono">
-                        {menuError}
-                      </div>
-                    )}
-                    {menuSuccess && (
-                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-mono">
-                        {menuSuccess}
+                    {venueMsg && (
+                      <div
+                        className={`p-3 rounded-2xl mb-4 text-xs font-mono ${
+                          venueMsg.success
+                            ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                            : 'bg-red-50 border border-red-200 text-red-800'
+                        }`}
+                      >
+                        {venueMsg.text}
                       </div>
                     )}
 
-                    <form onSubmit={handleSaveMenuItem} className="space-y-3">
+                    <form onSubmit={handleRegisterVenue} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                       <div>
-                        <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                          Dish / Item Name
+                        <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
+                          Venue Name
                         </label>
                         <input
                           type="text"
                           required
-                          placeholder="e.g. Grilled Calamari & Chips"
-                          value={menuItemName}
-                          onChange={(e) => setMenuItemName(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706] focus:ring-2 focus:ring-[#FBBF24]/25"
+                          placeholder="e.g. Butcher Block Umhlanga"
+                          value={newVenueName}
+                          onChange={(e) => {
+                            setNewVenueName(e.target.value);
+                            setCodeManuallyEdited(false);
+                          }}
+                          className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] placeholder-[#8C8275] focus:outline-none focus:border-[#D97724]"
                         />
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                            Category
-                          </label>
-                          <select
-                            value={menuCategory}
-                            onChange={(e) => setMenuCategory(e.target.value)}
-                            className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97706]"
-                          >
-                            <option value="Starters">Starters</option>
-                            <option value="Mains">Mains</option>
-                            <option value="Grill & Seafood">Grill &amp; Seafood</option>
-                            <option value="Drinks & Cocktails">Drinks &amp; Cocktails</option>
-                            <option value="Desserts">Desserts</option>
-                            <option value="Combos">Combos</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                            Price (ZAR)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            required
-                            placeholder="145"
-                            value={menuPriceZar}
-                            onChange={(e) => setMenuPriceZar(e.target.value)}
-                            className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs font-mono text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706]"
-                          />
-                        </div>
-                      </div>
-
                       <div>
-                        <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                          Member Perk / Discount Label
+                        <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
+                          Area / Suburb
                         </label>
                         <input
                           type="text"
-                          placeholder="e.g. 20% Off for Club Members"
-                          value={menuDiscountLabel}
-                          onChange={(e) => setMenuDiscountLabel(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706]"
+                          required
+                          placeholder="e.g. Umhlanga Ridge"
+                          value={newVenueArea}
+                          onChange={(e) => setNewVenueArea(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] focus:outline-none focus:border-[#D97724]"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                          Description
-                        </label>
-                        <textarea
-                          rows={2}
-                          placeholder="Short tasting notes or serving details..."
-                          value={menuDescription}
-                          onChange={(e) => setMenuDescription(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706]"
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] font-mono uppercase font-bold text-[#6E655A]">
+                            Smart Code
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleRegenerateCode}
+                            className="text-[9px] font-mono text-[#D97724] hover:underline"
+                          >
+                            Regenerate
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          required
+                          value={newVenueCode}
+                          onChange={(e) => {
+                            setNewVenueCode(e.target.value);
+                            setCodeManuallyEdited(true);
+                          }}
+                          className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs font-mono font-bold text-[#171214] focus:outline-none focus:border-[#D97724]"
                         />
                       </div>
 
                       <button
                         type="submit"
-                        disabled={menuSaving}
-                        className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#FBBF24] to-[#D97706] text-[#111827] font-mono font-bold text-xs uppercase tracking-wider hover:brightness-105 disabled:opacity-50 shadow-xs"
+                        className="py-2 px-4 rounded-xl bg-[#171214] hover:bg-black text-[#F8F5F0] font-mono font-bold text-xs uppercase tracking-wider shadow-xs flex items-center justify-center gap-2"
                       >
-                        {menuSaving
-                          ? 'Saving...'
-                          : editingMenuId
-                          ? 'Update Menu Item'
-                          : 'Add to Restaurant Menu'}
+                        <Plus className="w-4 h-4 text-[#E5A93C]" /> Register Venue
                       </button>
                     </form>
                   </div>
 
-                  {/* Menu Items List */}
-                  <div className="lg:col-span-7 bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-6 space-y-4">
-                    <h3 className="text-lg font-serif font-bold text-[#111827]">
-                      Published Menu Items ({restaurantMenuItems.length})
-                    </h3>
+                  {/* Venues Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {venuesList.map((v) => (
+                      <div
+                        key={v.id}
+                        onClick={() => openRestaurantDetail(v)}
+                        className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-5 shadow-xs hover:border-[#D97724] cursor-pointer transition-all flex flex-col justify-between gap-4 group"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] font-mono text-[10px] font-bold">
+                              {v.restaurant_code}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase ${
+                                v.is_active
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {v.is_active ? 'Active' : 'Inactive'}
+                            </span>
+                          </div>
 
-                    {menuLoading ? (
-                      <p className="text-xs font-mono text-[#64748B] py-8 text-center">
-                        Loading restaurant menu...
+                          <div>
+                            <h3 className="text-lg font-serif font-bold text-[#171214] group-hover:text-[#D97724] transition-colors">
+                              {v.name}
+                            </h3>
+                            <p className="text-xs text-[#6E655A] mt-0.5">{v.area}</p>
+                          </div>
+                        </div>
+
+                        <div className="pt-3 border-t border-[#3B2B1B]/10 flex items-center justify-between text-xs font-mono">
+                          <span className="text-[#6E655A]">Manage staff &amp; menu</span>
+                          <span className="text-[#D97724] font-bold flex items-center gap-1 group-hover:translate-x-1 transition-transform">
+                            Open <ChevronRight className="w-3.5 h-3.5" />
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                /* Selected Restaurant Detail View */
+                <div className="space-y-6">
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRestaurant(null)}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F5F2EB] border border-[#3B2B1B]/15 text-xs font-mono font-semibold text-[#171214] shadow-xs"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5 text-[#D97724]" /> Back to Venues
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyVenueCode(selectedRestaurant.restaurant_code)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-xs font-mono font-bold text-[#B45309]"
+                      >
+                        {copiedId === selectedRestaurant.restaurant_code ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-700" /> Copied {selectedRestaurant.restaurant_code}
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" /> {selectedRestaurant.restaurant_code}
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setVenueToDelete(selectedRestaurant)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-xs font-mono font-semibold text-red-700"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete Venue
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                      <p className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                        Venue Profile · {selectedRestaurant.restaurant_code}
                       </p>
-                    ) : restaurantMenuItems.length === 0 ? (
-                      <div className="py-10 text-center bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1]">
-                        <p className="text-xs text-[#475569]">
-                          No menu items added for {selectedRestaurant.name} yet.
+                      <h2 className="text-2xl font-serif font-bold text-[#171214] mt-1">{selectedRestaurant.name}</h2>
+                      <p className="text-xs text-[#6E655A] mt-0.5">
+                        {selectedRestaurant.area} · {selectedRestaurantStaff.length} assigned staff ·{' '}
+                        {restaurantMenuItems.length} menu items
+                      </p>
+                    </div>
+
+                    <div className="flex space-x-1.5 bg-[#F5F2EB] p-1 rounded-2xl border border-[#3B2B1B]/10 self-start">
+                      <button
+                        type="button"
+                        onClick={() => setRestaurantSubTab('staff')}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-mono font-bold uppercase transition-all ${
+                          restaurantSubTab === 'staff'
+                            ? 'bg-[#171214] text-[#F8F5F0] shadow-sm'
+                            : 'text-[#6E655A] hover:text-[#171214]'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" /> Staff ({selectedRestaurantStaff.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRestaurantSubTab('menu')}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-mono font-bold uppercase transition-all ${
+                          restaurantSubTab === 'menu'
+                            ? 'bg-[#171214] text-[#F8F5F0] shadow-sm'
+                            : 'text-[#6E655A] hover:text-[#171214]'
+                        }`}
+                      >
+                        <Utensils className="w-3.5 h-3.5" /> Menu ({restaurantMenuItems.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  {restaurantSubTab === 'staff' && (
+                    <div className="bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl p-6 space-y-4">
+                      <div>
+                        <h3 className="text-lg font-serif font-bold text-[#171214]">Assigned Venue Staff</h3>
+                        <p className="text-xs text-[#6E655A]">
+                          Staff registered under <span className="text-[#D97724] font-mono font-bold">{selectedRestaurant.restaurant_code}</span>.
                         </p>
                       </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {restaurantMenuItems.map((item) => (
-                          <div
-                            key={item.id}
-                            className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                              item.is_available
-                                ? 'bg-[#F8FAFC] border-[#E2E8F0]'
-                                : 'bg-slate-100/70 border-slate-200 opacity-75'
-                            }`}
-                          >
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] font-bold">
-                                  {item.category}
-                                </span>
-                                <span className="text-sm font-serif font-bold text-[#111827]">
-                                  {item.item_name}
-                                </span>
-                                <span className="text-xs font-mono font-bold text-emerald-700">
-                                  R {item.price_zar}
-                                </span>
-                              </div>
-                              {item.member_discount_label && (
-                                <p className="text-[11px] font-mono text-[#B45309] font-semibold">
-                                  Perk: {item.member_discount_label}
-                                </p>
-                              )}
-                              {item.description && (
-                                <p className="text-xs text-[#475569]">{item.description}</p>
-                              )}
+
+                      {selectedRestaurantStaff.length === 0 ? (
+                        <div className="py-8 text-center bg-[#F5F2EB] rounded-2xl border border-dashed border-[#3B2B1B]/20">
+                          <p className="text-xs text-[#6E655A]">
+                            No venue staff have linked to {selectedRestaurant.name} yet. Share code{' '}
+                            <span className="font-mono font-bold text-[#D97724]">{selectedRestaurant.restaurant_code}</span> for staff sign-up.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse">
+                            <thead>
+                              <tr className="border-b border-[#3B2B1B]/10 bg-[#F5F2EB] text-[10px] font-mono uppercase text-[#6E655A]">
+                                <th className="py-2.5 px-3">Staff ID</th>
+                                <th className="py-2.5 px-3">Name</th>
+                                <th className="py-2.5 px-3">Login &amp; Password</th>
+                                <th className="py-2.5 px-3">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#3B2B1B]/10 text-xs">
+                              {selectedRestaurantStaff.map((s) => (
+                                <tr key={s.id} className="hover:bg-[#F5F2EB]/50">
+                                  <td className="py-3 px-3 font-mono font-bold text-[#D97724]">{s.staff_id}</td>
+                                  <td className="py-3 px-3 font-semibold text-[#171214]">{s.full_name}</td>
+                                  <td className="py-3 px-3 font-mono text-[#6E655A]">
+                                    <div className="flex items-center gap-2">
+                                      <span>{s.email}</span>
+                                      <span className="text-[10px] font-bold text-[#D97724] bg-[#FEF3C7] px-2 py-0.5 rounded border border-[#FDE68A]">
+                                        {Boolean(unlockedUserIds[s.id]) ? getStoredPasswordForEmail(s.email) : '••••••••'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const id = s.id;
+                                          if (unlockedUserIds[id]) {
+                                            setUnlockedUserIds((prev) => ({ ...prev, [id]: false }));
+                                          } else {
+                                            setPendingRevealUserId(id);
+                                            setPinModalOpen(true);
+                                          }
+                                        }}
+                                        className="text-[10px] font-mono text-[#D97724] underline hover:text-[#171214]"
+                                      >
+                                        {Boolean(unlockedUserIds[s.id]) ? 'Lock' : 'Reveal'}
+                                      </button>
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-3">
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold uppercase">
+                                      {s.status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {restaurantSubTab === 'menu' && (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                      <div className="lg:col-span-5 bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl p-6 space-y-4 h-fit">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-lg font-serif font-bold text-[#171214]">
+                            {editingMenuId ? 'Edit Menu Item' : 'Add Menu Item'}
+                          </h3>
+                          {editingMenuId && (
+                            <button
+                              type="button"
+                              onClick={resetMenuForm}
+                              className="text-[11px] font-mono text-[#6E655A] hover:text-[#171214]"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
+
+                        {menuError && (
+                          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-mono">
+                            {menuError}
+                          </div>
+                        )}
+                        {menuSuccess && (
+                          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-mono">
+                            {menuSuccess}
+                          </div>
+                        )}
+
+                        <form onSubmit={handleSaveMenuItem} className="space-y-3">
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
+                              Dish / Item Name
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g. Grilled Calamari"
+                              value={menuItemName}
+                              onChange={(e) => setMenuItemName(e.target.value)}
+                              className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
+                                Category
+                              </label>
+                              <select
+                                value={menuCategory}
+                                onChange={(e) => setMenuCategory(e.target.value)}
+                                className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                              >
+                                <option value="Starters">Starters</option>
+                                <option value="Mains">Mains</option>
+                                <option value="Grill & Seafood">Grill &amp; Seafood</option>
+                                <option value="Drinks & Cocktails">Drinks &amp; Cocktails</option>
+                                <option value="Desserts">Desserts</option>
+                              </select>
                             </div>
 
-                            <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleMenuAvailability(item)}
-                                title={item.is_available ? 'Mark Unavailable' : 'Mark Available'}
-                                className="p-2 rounded-lg bg-white hover:bg-[#FFFBEB] text-[#334155] border border-[#E2E8F0]"
-                              >
-                                {item.is_available ? (
-                                  <ToggleRight className="w-4 h-4 text-emerald-700" />
-                                ) : (
-                                  <ToggleLeft className="w-4 h-4 text-[#64748B]" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleEditMenuItem(item)}
-                                title="Edit Item"
-                                className="p-2 rounded-lg bg-white hover:bg-[#FEF3C7] text-[#334155] hover:text-[#B45309] border border-[#E2E8F0]"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteMenuItem(item.id)}
-                                title="Delete Item"
-                                className="p-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                            <div>
+                              <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
+                                Price (ZAR)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                required
+                                placeholder="145"
+                                value={menuPriceZar}
+                                onChange={(e) => setMenuPriceZar(e.target.value)}
+                                className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs font-mono text-[#111827] focus:outline-none focus:border-[#D97724]"
+                              />
                             </div>
                           </div>
-                        ))}
+
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
+                              Member Perk / Discount Label
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g. 20% Off for Club Members"
+                              value={menuDiscountLabel}
+                              onChange={(e) => setMenuDiscountLabel(e.target.value)}
+                              className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
+                              Description
+                            </label>
+                            <textarea
+                              rows={2}
+                              placeholder="Short tasting notes..."
+                              value={menuDescription}
+                              onChange={(e) => setMenuDescription(e.target.value)}
+                              className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                            />
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={menuSaving}
+                            className="w-full py-2.5 px-4 rounded-xl bg-[#171214] text-[#F8F5F0] font-mono font-bold text-xs uppercase tracking-wider hover:bg-black disabled:opacity-50 shadow-xs"
+                          >
+                            {menuSaving ? 'Saving...' : editingMenuId ? 'Update Menu Item' : 'Add to Menu'}
+                          </button>
+                        </form>
                       </div>
-                    )}
-                  </div>
+
+                      <div className="lg:col-span-7 bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl p-6 space-y-4">
+                        <h3 className="text-lg font-serif font-bold text-[#171214]">
+                          Published Menu Items ({restaurantMenuItems.length})
+                        </h3>
+
+                        {menuLoading ? (
+                          <p className="text-xs font-mono text-[#6E655A] py-8 text-center">Loading menu...</p>
+                        ) : restaurantMenuItems.length === 0 ? (
+                          <div className="py-10 text-center bg-[#F5F2EB] rounded-2xl border border-dashed border-[#3B2B1B]/20">
+                            <p className="text-xs text-[#6E655A]">No menu items added for {selectedRestaurant.name} yet.</p>
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {restaurantMenuItems.map((item) => (
+                              <div
+                                key={item.id}
+                                className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                  item.is_available ? 'bg-[#F5F2EB]/50 border-[#3B2B1B]/15' : 'bg-slate-100/70 border-slate-200 opacity-75'
+                                }`}
+                              >
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] font-bold">
+                                      {item.category}
+                                    </span>
+                                    <span className="text-sm font-serif font-bold text-[#171214]">{item.item_name}</span>
+                                  </div>
+                                  <p className="text-xs font-mono font-bold text-[#D97724]">R {item.price_zar}</p>
+                                  {item.member_discount_label && (
+                                    <p className="text-[11px] text-emerald-700 font-semibold">{item.member_discount_label}</p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditMenuItem(item)}
+                                    className="p-2 rounded-xl bg-white border border-[#3B2B1B]/15 text-[#171214] hover:bg-[#F5F2EB]"
+                                    title="Edit"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleMenuAvailability(item)}
+                                    className="p-2 rounded-xl bg-white border border-[#3B2B1B]/15 text-[#171214] hover:bg-[#F5F2EB]"
+                                    title="Toggle Availability"
+                                  >
+                                    {item.is_available ? <ToggleRight className="w-4 h-4 text-emerald-600" /> : <ToggleLeft className="w-4 h-4 text-slate-400" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteMenuItem(item.id)}
+                                    className="p-2 rounded-xl bg-red-50 border border-red-200 text-red-700 hover:bg-red-100"
+                                    title="Delete"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           )}
 
-          {/* SECTION 3: STAFF DIRECTORY (GROUPED BY RESTAURANT) */}
+          {/* =========================================================
+              SECTION 3: STAFF DIRECTORY TAB
+             ========================================================= */}
           {activeSection === 'staff' && (
             <div className="space-y-6">
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#B45309]">
+                  <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
                     Venue Operators · Grouped by Restaurant
                   </p>
-                  <h2 className="text-2xl font-serif font-bold text-[#111827] mt-0.5">
-                    Staff Directory
-                  </h2>
+                  <h2 className="text-2xl font-serif font-bold text-[#171214] mt-0.5">Staff Directory</h2>
                 </div>
 
-                <div className="relative w-full sm:w-72">
-                  <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Filter staff or restaurant..."
-                    value={staffSearch}
-                    onChange={(e) => setStaffSearch(e.target.value)}
-                    className="w-full pl-8 pr-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none focus:border-[#D97706] focus:ring-2 focus:ring-[#FBBF24]/25"
-                  />
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setStaffModalOpen(true)}
+                    className="px-4 py-2.5 bg-[#171214] hover:bg-black text-[#F8F5F0] font-bold text-xs uppercase tracking-wider rounded-xl shadow-xs flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4 text-[#E5A93C]" />
+                    <span>Add New Staff</span>
+                  </button>
+
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-[#6E655A] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Filter staff or restaurant..."
+                      value={staffSearch}
+                      onChange={(e) => setStaffSearch(e.target.value)}
+                      className="w-full pl-8 pr-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] placeholder-[#8C8275] focus:outline-none focus:border-[#D97724]"
+                    />
+                  </div>
                 </div>
               </div>
 
               {groupedStaffByRestaurant.length === 0 ? (
-                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-8 text-center text-xs text-[#475569]">
+                <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-8 text-center text-xs text-[#6E655A]">
                   No staff records match your search.
                 </div>
               ) : (
@@ -1510,70 +1556,74 @@ export const AdminDashboard: React.FC = () => {
                   {groupedStaffByRestaurant.map((group) => {
                     const isCollapsed = !!collapsedVenueGroups[group.venue_id];
                     return (
-                      <div
-                        key={group.venue_id}
-                        className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl overflow-hidden"
-                      >
+                      <div key={group.venue_id} className="bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl overflow-hidden">
                         <button
                           type="button"
                           onClick={() => toggleVenueGroup(group.venue_id)}
-                          className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#FFFBEB]/60 transition-colors"
+                          className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#F5F2EB]/50 transition-colors"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             {isCollapsed ? (
-                              <ChevronRight className="w-4 h-4 text-[#B45309] shrink-0" />
+                              <ChevronRight className="w-4 h-4 text-[#D97724] shrink-0" />
                             ) : (
-                              <ChevronDown className="w-4 h-4 text-[#B45309] shrink-0" />
+                              <ChevronDown className="w-4 h-4 text-[#D97724] shrink-0" />
                             )}
                             <span className="px-2.5 py-0.5 rounded bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] font-mono text-[11px] font-bold shrink-0">
                               {group.restaurant_code}
                             </span>
                             <div className="min-w-0">
-                              <h3 className="text-base font-serif font-bold text-[#111827] truncate">
-                                {group.venue_name}
-                              </h3>
-                              <p className="text-[11px] font-mono text-[#64748B]">{group.area}</p>
+                              <h3 className="text-base font-serif font-bold text-[#171214] truncate">{group.venue_name}</h3>
+                              <p className="text-[11px] font-mono text-[#6E655A]">{group.area}</p>
                             </div>
                           </div>
 
-                          <span className="px-3 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-mono font-semibold text-[#334155] shrink-0">
-                            {group.members.length}{' '}
-                            {group.members.length === 1 ? 'Staff Member' : 'Staff Members'}
+                          <span className="px-3 py-1 rounded-full bg-[#F5F2EB] border border-[#3B2B1B]/10 text-[11px] font-mono font-semibold text-[#171214] shrink-0">
+                            {group.members.length} {group.members.length === 1 ? 'Staff Member' : 'Staff Members'}
                           </span>
                         </button>
 
                         {!isCollapsed && (
-                          <div className="px-5 pb-5 border-t border-[#E2E8F0]">
+                          <div className="px-6 pb-6 border-t border-[#3B2B1B]/10">
                             {group.members.length === 0 ? (
-                              <p className="pt-4 text-xs font-mono text-[#64748B]">
-                                No staff assigned to {group.venue_name} yet.
-                              </p>
+                              <p className="pt-4 text-xs font-mono text-[#6E655A]">No staff assigned to {group.venue_name} yet.</p>
                             ) : (
                               <div className="overflow-x-auto pt-3">
                                 <table className="w-full text-left border-collapse">
                                   <thead>
-                                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-mono uppercase text-[#64748B]">
+                                    <tr className="border-b border-[#3B2B1B]/10 bg-[#F5F2EB] text-[10px] font-mono uppercase text-[#6E655A]">
                                       <th className="py-2 px-3">Staff ID</th>
                                       <th className="py-2 px-3">Full Name</th>
-                                      <th className="py-2 px-3">Email</th>
-                                      <th className="py-2 px-3">Role</th>
+                                      <th className="py-2 px-3">Login &amp; Password</th>
                                       <th className="py-2 px-3">Status</th>
                                     </tr>
                                   </thead>
-                                  <tbody className="divide-y divide-[#E2E8F0] text-xs">
+                                  <tbody className="divide-y divide-[#3B2B1B]/10 text-xs">
                                     {group.members.map((s) => (
-                                      <tr key={s.id} className="hover:bg-[#FFFBEB]/50">
-                                        <td className="py-2.5 px-3 font-mono font-bold text-[#B45309]">
-                                          {s.staff_id}
-                                        </td>
-                                        <td className="py-2.5 px-3 font-semibold text-[#111827]">
-                                          {s.full_name}
-                                        </td>
-                                        <td className="py-2.5 px-3 font-mono text-[#475569]">
-                                          {s.email}
-                                        </td>
-                                        <td className="py-2.5 px-3 font-mono uppercase text-[10px] text-[#334155]">
-                                          {s.status}
+                                      <tr key={s.id} className="hover:bg-[#F5F2EB]/40">
+                                        <td className="py-2.5 px-3 font-mono font-bold text-[#D97724]">{s.staff_id}</td>
+                                        <td className="py-2.5 px-3 font-semibold text-[#171214]">{s.full_name}</td>
+                                        <td className="py-2.5 px-3 font-mono text-[#6E655A]">
+                                          <div className="flex items-center gap-2">
+                                            <span>{s.email}</span>
+                                            <span className="text-[10px] font-bold text-[#D97724] bg-[#FEF3C7] px-2 py-0.5 rounded border border-[#FDE68A]">
+                                              {Boolean(unlockedUserIds[s.id]) ? getStoredPasswordForEmail(s.email) : '••••••••'}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                const id = s.id;
+                                                if (unlockedUserIds[id]) {
+                                                  setUnlockedUserIds((prev) => ({ ...prev, [id]: false }));
+                                                } else {
+                                                  setPendingRevealUserId(id);
+                                                  setPinModalOpen(true);
+                                                }
+                                              }}
+                                              className="text-[10px] font-mono text-[#D97724] underline hover:text-[#171214]"
+                                            >
+                                              {Boolean(unlockedUserIds[s.id]) ? 'Lock' : 'Reveal'}
+                                            </button>
+                                          </div>
                                         </td>
                                         <td className="py-2.5 px-3">
                                           <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold uppercase">
@@ -1596,40 +1646,172 @@ export const AdminDashboard: React.FC = () => {
             </div>
           )}
 
-          {/* SECTION 4: SCAN CODE (LIVE STAFF VALIDATOR) */}
-          {activeSection === 'scan' && (
-            <div className="space-y-4">
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
-                <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#B45309]">
-                  Team Ops Live Scanner
-                </p>
-                <h2 className="text-2xl font-serif font-bold text-[#111827] mt-0.5">
-                  Verify &amp; Redeem Member Pass
-                </h2>
-                <p className="text-xs text-[#475569] mt-1">
-                  Scan a member QR code or enter a pass / 6-digit ticket code directly from the
-                  operations console.
-                </p>
+          {/* =========================================================
+              SECTION 3B: MEMBERS DIRECTORY TAB
+             ========================================================= */}
+          {activeSection === 'members' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                    CLUB SUBSCRIBERS • MEMBER DIRECTORY
+                  </p>
+                  <h2 className="text-2xl font-serif font-bold text-[#171214] mt-0.5">Members Directory</h2>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMemberModalOpen(true)}
+                    className="px-4 py-2.5 bg-[#171214] hover:bg-black text-[#F8F5F0] font-bold text-xs uppercase tracking-wider rounded-xl shadow-xs flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4 text-[#E5A93C]" />
+                    <span>+ ADD NEW MEMBER</span>
+                  </button>
+
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-[#6E655A] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Filter members by name, email, code, or tier..."
+                      value={memberSearch}
+                      onChange={(e) => setMemberSearch(e.target.value)}
+                      className="w-full pl-8 pr-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] placeholder-[#8C8275] focus:outline-none focus:border-[#D97724]"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <StaffValidator
-                activeStaff={opsStaffContext}
-                onTicketConfirmed={loadDashboardData}
-              />
+              {/* Tier Filter Pill Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                {['all', 'free', 'student', 'family'].map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => setMemberTierFilter(tier)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-mono uppercase font-bold transition-all ${
+                      memberTierFilter === tier
+                        ? 'bg-[#171214] text-[#F8F5F0] shadow-sm font-black'
+                        : 'bg-white border border-[#3B2B1B]/15 text-[#6E655A] hover:text-[#171214]'
+                    }`}
+                  >
+                    {tier}
+                  </button>
+                ))}
+              </div>
+
+              <div className="bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl p-6">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#3B2B1B]/10 bg-[#F5F2EB] text-[10px] font-mono uppercase text-[#6E655A]">
+                        <th className="py-2.5 px-3">Member Code</th>
+                        <th className="py-2.5 px-3">Full Name</th>
+                        <th className="py-2.5 px-3">Login &amp; Password</th>
+                        <th className="py-2.5 px-3">Tier</th>
+                        <th className="py-2.5 px-3">Total Saved</th>
+                        <th className="py-2.5 px-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#3B2B1B]/10 text-xs">
+                      {membersList
+                        .filter((m) => {
+                          const isMember = (m.role || 'member') === 'member';
+                          const matchesTier = memberTierFilter === 'all' || m.tier?.toLowerCase() === memberTierFilter.toLowerCase();
+                          const q = memberSearch.trim().toLowerCase();
+                          const matchesQ =
+                            !q ||
+                            m.full_name.toLowerCase().includes(q) ||
+                            (m.email && m.email.toLowerCase().includes(q)) ||
+                            (m.pass_code && m.pass_code.toLowerCase().includes(q)) ||
+                            (m.member_code && m.member_code.toLowerCase().includes(q));
+                          return isMember && matchesTier && matchesQ;
+                        })
+                        .map((m) => (
+                          <tr key={m.id} className="hover:bg-[#F5F2EB]/50">
+                            <td className="py-3 px-3 font-mono font-bold text-[#D97724]">
+                              {m.pass_code || m.member_code || 'SS-MEM-001'}
+                            </td>
+                            <td className="py-3 px-3 font-semibold text-[#171214]">{m.full_name}</td>
+                            <td className="py-3 px-3 font-mono text-[#6E655A]">
+                              <div className="flex items-center gap-2">
+                                <span>{m.email || 'N/A'}</span>
+                                {m.email && (
+                                  <>
+                                    <span className="text-[10px] font-bold text-[#D97724] bg-[#FEF3C7] px-2 py-0.5 rounded border border-[#FDE68A]">
+                                      {Boolean(unlockedUserIds[m.id]) ? getStoredPasswordForEmail(m.email) : '••••••••'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const id = m.id;
+                                        if (unlockedUserIds[id]) {
+                                          setUnlockedUserIds((prev) => ({ ...prev, [id]: false }));
+                                        } else {
+                                          setPendingRevealUserId(id);
+                                          setPinModalOpen(true);
+                                        }
+                                      }}
+                                      className="text-[10px] font-mono text-[#D97706] underline hover:text-[#171214]"
+                                    >
+                                      {Boolean(unlockedUserIds[m.id]) ? 'Lock' : 'Reveal'}
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3">
+                              <span className="px-2.5 py-0.5 rounded bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] font-mono text-[10px] uppercase font-bold">
+                                {m.tier}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 font-mono font-bold text-emerald-700">
+                              R {(m.total_saved_zar || 0).toLocaleString('en-ZA')}
+                            </td>
+                            <td className="py-3 px-3">
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold uppercase">
+                                {m.status || 'Active'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           )}
 
-          {/* SECTION 5: SUBSCRIPTION & BILLING */}
+          {/* =========================================================
+              SECTION 4: SCAN CODE TAB
+             ========================================================= */}
+          {activeSection === 'scan' && (
+            <div className="space-y-4">
+              <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs">
+                <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
+                  Team Ops Live Scanner
+                </p>
+                <h2 className="text-2xl font-serif font-bold text-[#171214] mt-0.5">Verify &amp; Redeem Member Pass</h2>
+                <p className="text-xs text-[#6E655A] mt-1">
+                  Scan a member QR code or enter a pass / 6-digit ticket code directly from the operations console.
+                </p>
+              </div>
+
+              <StaffValidator activeStaff={opsStaffContext} onTicketConfirmed={loadDashboardData} />
+            </div>
+          )}
+
+          {/* =========================================================
+              SECTION 5: SUBSCRIPTION & BILLING TAB
+             ========================================================= */}
           {activeSection === 'billing' && (
             <div className="space-y-6">
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-white border border-[#3B2B1B]/15 rounded-3xl p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#B45309]">
+                  <p className="text-[11px] font-mono uppercase font-bold tracking-widest text-[#D97724]">
                     Plans, Pricing &amp; Quotas
                   </p>
-                  <h2 className="text-2xl font-serif font-bold text-[#111827] mt-0.5">
-                    Subscription &amp; Billing
-                  </h2>
+                  <h2 className="text-2xl font-serif font-bold text-[#171214] mt-0.5">Subscription &amp; Billing</h2>
                 </div>
 
                 {billingMessage && (
@@ -1640,62 +1822,48 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               {/* Plan Distribution Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div className="bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl p-6">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono uppercase font-bold text-[#475569]">
-                      Free Plan
-                    </span>
-                    <Ticket className="w-4 h-4 text-[#64748B]" />
+                    <span className="text-xs font-mono uppercase font-bold text-[#6E655A]">Free Plan</span>
+                    <Ticket className="w-4 h-4 text-[#6E655A]" />
                   </div>
-                  <p className="text-3xl font-mono font-black text-[#111827] mt-2">{freeCount}</p>
-                  <p className="text-[11px] font-mono text-[#64748B] mt-1">
-                    Active free tier members
-                  </p>
+                  <p className="text-3xl font-mono font-black text-[#171214] mt-2">{freeCount}</p>
+                  <p className="text-[11px] font-mono text-[#6E655A] mt-1">Active free tier members</p>
                 </div>
 
-                <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-5">
+                <div className="bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl p-6">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono uppercase font-bold text-[#B45309]">
-                      Student Plan
-                    </span>
-                    <GraduationCap className="w-4 h-4 text-[#D97706]" />
+                    <span className="text-xs font-mono uppercase font-bold text-[#D97724]">Student Plan</span>
+                    <GraduationCap className="w-4 h-4 text-[#D97724]" />
                   </div>
-                  <p className="text-3xl font-mono font-black text-[#B45309] mt-2">
-                    {studentCount}
-                  </p>
-                  <p className="text-[11px] font-mono text-[#64748B] mt-1">
-                    Active student subscriptions
-                  </p>
+                  <p className="text-3xl font-mono font-black text-[#D97724] mt-2">{studentCount}</p>
+                  <p className="text-[11px] font-mono text-[#6E655A] mt-1">Active student subscriptions</p>
                 </div>
 
-                <div className="bg-[#111827] border border-[#1F2937] shadow-md rounded-2xl p-5 text-white">
+                <div className="bg-[#171214] border border-[#3B2B1B] shadow-md rounded-3xl p-6 text-white">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono uppercase font-bold text-[#FBBF24]">
-                      Family Plan
-                    </span>
-                    <Crown className="w-4 h-4 text-[#FBBF24]" />
+                    <span className="text-xs font-mono uppercase font-bold text-[#E5A93C]">Family Plan</span>
+                    <Crown className="w-4 h-4 text-[#E5A93C]" />
                   </div>
                   <p className="text-3xl font-mono font-black text-white mt-2">{familyCount}</p>
-                  <p className="text-[11px] font-mono text-[#D1D5DB] mt-1">
-                    Active family / VIP passes
-                  </p>
+                  <p className="text-[11px] font-mono text-[#B8AFA2] mt-1">Active family / VIP passes</p>
                 </div>
               </div>
 
               {/* Editable Plan Configurations */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 {plans.map((plan) => {
                   const isEditing = editingPlanTier === plan.tier && planForm;
                   return (
                     <div
                       key={plan.tier}
-                      className="bg-white border border-[#E2E8F0] shadow-xs rounded-2xl p-5 flex flex-col justify-between gap-4"
+                      className="bg-white border border-[#3B2B1B]/15 shadow-xs rounded-3xl p-6 flex flex-col justify-between gap-4"
                     >
                       {isEditing ? (
                         <form onSubmit={handleSavePlan} className="space-y-3">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-mono uppercase font-bold text-[#B45309]">
+                            <span className="text-xs font-mono uppercase font-bold text-[#D97724]">
                               Editing {plan.tier}
                             </span>
                             <button
@@ -1704,29 +1872,27 @@ export const AdminDashboard: React.FC = () => {
                                 setEditingPlanTier(null);
                                 setPlanForm(null);
                               }}
-                              className="text-xs text-[#64748B] hover:text-[#111827]"
+                              className="text-xs text-[#6E655A] hover:text-[#171214]"
                             >
                               Cancel
                             </button>
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
+                            <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
                               Plan Name
                             </label>
                             <input
                               type="text"
                               value={planForm.name}
-                              onChange={(e) =>
-                                setPlanForm({ ...planForm, name: e.target.value })
-                              }
-                              className="w-full px-3 py-1.5 bg-white border border-[#CBD5E1] rounded-lg text-xs text-[#111827]"
+                              onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                              className="w-full px-3 py-1.5 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827]"
                             />
                           </div>
 
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
+                              <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
                                 Monthly (ZAR)
                               </label>
                               <input
@@ -1738,11 +1904,11 @@ export const AdminDashboard: React.FC = () => {
                                     price_zar: Number(e.target.value) || 0,
                                   })
                                 }
-                                className="w-full px-3 py-1.5 bg-white border border-[#CBD5E1] rounded-lg text-xs font-mono text-[#111827]"
+                                className="w-full px-3 py-1.5 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs font-mono text-[#111827]"
                               />
                             </div>
                             <div>
-                              <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
+                              <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">
                                 Discount (%)
                               </label>
                               <input
@@ -1754,33 +1920,16 @@ export const AdminDashboard: React.FC = () => {
                                     monthly_discounts_per_member: Number(e.target.value) || 0,
                                   })
                                 }
-                                className="w-full px-3 py-1.5 bg-white border border-[#CBD5E1] rounded-lg text-xs font-mono text-[#111827]"
+                                className="w-full px-3 py-1.5 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs font-mono text-[#111827]"
                               />
                             </div>
                           </div>
 
-                          <div>
-                            <label className="block text-[10px] font-mono uppercase font-bold text-[#475569] mb-1">
-                              Monthly Quota (-1 = Unlimited)
-                            </label>
-                            <input
-                              type="number"
-                              value={planForm.monthly_discounts_per_member}
-                              onChange={(e) =>
-                                setPlanForm({
-                                  ...planForm,
-                                  monthly_discounts_per_member: Number(e.target.value),
-                                })
-                              }
-                              className="w-full px-3 py-1.5 bg-white border border-[#CBD5E1] rounded-lg text-xs font-mono text-[#111827]"
-                            />
-                          </div>
-
                           <button
                             type="submit"
-                            className="w-full py-2 rounded-xl bg-gradient-to-r from-[#FBBF24] to-[#D97706] text-[#111827] font-mono font-bold text-xs uppercase flex items-center justify-center gap-1.5"
+                            className="w-full py-2.5 rounded-xl bg-[#171214] text-[#F8F5F0] font-mono font-bold text-xs uppercase flex items-center justify-center gap-1.5"
                           >
-                            <Save className="w-3.5 h-3.5" /> Save Plan
+                            <Save className="w-3.5 h-3.5 text-[#E5A93C]" /> Save Plan
                           </button>
                         </form>
                       ) : (
@@ -1790,25 +1939,16 @@ export const AdminDashboard: React.FC = () => {
                               <span className="px-2.5 py-0.5 rounded bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] font-mono text-[10px] uppercase font-bold">
                                 {plan.tier}
                               </span>
-                              <span className="text-lg font-mono font-black text-[#111827]">
+                              <span className="text-lg font-mono font-black text-[#171214]">
                                 R {plan.price_zar}
-                                <span className="text-[11px] font-normal text-[#64748B]">/mo</span>
+                                <span className="text-[11px] font-normal text-[#6E655A]">/mo</span>
                               </span>
                             </div>
-                            <h3 className="text-lg font-serif font-bold text-[#111827]">
-                              {plan.name}
-                            </h3>
-                            <p className="text-xs text-[#475569]">{plan.tagline}</p>
+                            <h3 className="text-lg font-serif font-bold text-[#171214]">{plan.name}</h3>
+                            <p className="text-xs text-[#6E655A]">{plan.tagline}</p>
                             <div className="pt-2 text-xs font-mono text-[#334155] space-y-1">
                               <p>
-                                Discount:{' '}
-                                <strong className="text-[#B45309]">{plan.monthly_discounts_per_member}%</strong>
-                              </p>
-                              <p>
-                                Monthly Quota:{' '}
-                                <strong className="text-[#111827]">
-                                  {plan.monthly_discounts_per_member < 0 ? 'Unlimited' : plan.monthly_discounts_per_member}
-                                </strong>
+                                Discount: <strong className="text-[#D97724]">{plan.monthly_discounts_per_member}%</strong>
                               </p>
                             </div>
                           </div>
@@ -1819,7 +1959,7 @@ export const AdminDashboard: React.FC = () => {
                               setEditingPlanTier(plan.tier);
                               setPlanForm({ ...plan });
                             }}
-                            className="w-full py-2 rounded-xl bg-[#F8FAFC] hover:bg-[#FEF3C7] border border-[#E2E8F0] hover:border-[#FDE68A] text-xs font-mono font-bold text-[#111827] hover:text-[#B45309] transition-colors"
+                            className="w-full py-2.5 rounded-xl bg-[#F5F2EB] hover:bg-[#EAE4DC] border border-[#3B2B1B]/15 text-xs font-mono font-bold text-[#171214] transition-colors"
                           >
                             Configure Plan
                           </button>
@@ -1838,55 +1978,47 @@ export const AdminDashboard: React.FC = () => {
           TICKET INSPECTOR MODAL
          ========================================================= */}
       {selectedTicket && !voidModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#111827]">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white border border-[#3B2B1B]/20 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#171214]">
+            <div className="flex items-center justify-between border-b border-[#3B2B1B]/10 pb-3">
               <div>
-                <p className="text-[10px] font-mono uppercase font-bold text-[#B45309]">
-                  Redemption Ticket
-                </p>
-                <h3 className="text-lg font-serif font-bold text-[#111827]">
-                  {selectedTicket.code}
-                </h3>
+                <p className="text-[10px] font-mono uppercase font-bold text-[#D97724]">Redemption Ticket</p>
+                <h3 className="text-lg font-serif font-bold text-[#171214]">{selectedTicket.code}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedTicket(null)}
-                className="p-1.5 rounded-lg bg-[#F8FAFC] text-[#475569] hover:text-[#111827]"
+                className="p-1.5 rounded-xl bg-[#F5F2EB] text-[#6E655A] hover:text-[#171214]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-2 text-xs font-mono">
-              <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                <span className="text-[#64748B]">Member</span>
-                <span className="text-[#111827] font-bold">{selectedTicket.memberName}</span>
+              <div className="flex justify-between py-1 border-b border-[#F5F2EB]">
+                <span className="text-[#6E655A]">Member</span>
+                <span className="text-[#171214] font-bold">{selectedTicket.memberName}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                <span className="text-[#64748B]">Pass Code</span>
-                <span className="text-[#B45309] font-bold">{selectedTicket.code}</span>
+              <div className="flex justify-between py-1 border-b border-[#F5F2EB]">
+                <span className="text-[#6E655A]">Pass Code</span>
+                <span className="text-[#D97724] font-bold">{selectedTicket.code}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                <span className="text-[#64748B]">Restaurant</span>
-                <span className="text-[#111827]">{selectedTicket.venueName}</span>
+              <div className="flex justify-between py-1 border-b border-[#F5F2EB]">
+                <span className="text-[#6E655A]">Restaurant</span>
+                <span className="text-[#171214]">{selectedTicket.venueName}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                <span className="text-[#64748B]">Discount Saved</span>
-                <span className="text-emerald-700 font-bold">
-                  R {selectedTicket.savings}
-                </span>
+              <div className="flex justify-between py-1 border-b border-[#F5F2EB]">
+                <span className="text-[#6E655A]">Discount Saved</span>
+                <span className="text-emerald-700 font-bold">R {selectedTicket.savings}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-[#F1F5F9]">
-                <span className="text-[#64748B]">Status</span>
-                <span className="uppercase font-bold text-[#111827]">{selectedTicket.status}</span>
+              <div className="flex justify-between py-1 border-b border-[#F5F2EB]">
+                <span className="text-[#6E655A]">Status</span>
+                <span className="uppercase font-bold text-[#171214]">{selectedTicket.status}</span>
               </div>
               {selectedTicket.voidReason && (
                 <div className="pt-1">
-                  <span className="text-[#64748B] block mb-1">Void Reason</span>
-                  <p className="p-2 rounded bg-red-50 border border-red-200 text-red-800">
-                    {selectedTicket.voidReason}
-                  </p>
+                  <span className="text-[#6E655A] block mb-1">Void Reason</span>
+                  <p className="p-2 rounded-xl bg-red-50 border border-red-200 text-red-800">{selectedTicket.voidReason}</p>
                 </div>
               )}
             </div>
@@ -1904,7 +2036,7 @@ export const AdminDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedTicket(null)}
-                className="px-4 py-2 rounded-xl bg-[#FBBF24] text-[#111827] text-xs font-mono font-bold"
+                className="px-4 py-2 rounded-xl bg-[#171214] text-[#F8F5F0] text-xs font-mono font-bold"
               >
                 Close
               </button>
@@ -1917,20 +2049,16 @@ export const AdminDashboard: React.FC = () => {
           VOID TICKET CONFIRMATION MODAL
          ========================================================= */}
       {voidModalOpen && selectedTicket && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#111827]">
-            <h3 className="text-lg font-serif font-bold text-red-700">
-              Void Ticket {selectedTicket.code}?
-            </h3>
-            <p className="text-xs text-[#475569]">
-              This marks the redemption as void in the audit ledger. Provide a reason for records:
-            </p>
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white border border-[#3B2B1B]/20 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#171214]">
+            <h3 className="text-lg font-serif font-bold text-red-700">Void Ticket {selectedTicket.code}?</h3>
+            <p className="text-xs text-[#6E655A]">This marks the redemption as void in the audit ledger. Provide a reason:</p>
             <input
               type="text"
               placeholder="e.g. Duplicate scan or table dispute"
               value={voidReason}
               onChange={(e) => setVoidReason(e.target.value)}
-              className="w-full px-3 py-2 bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97706]"
+              className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] focus:outline-none focus:border-[#D97724]"
             />
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1939,7 +2067,7 @@ export const AdminDashboard: React.FC = () => {
                   setVoidModalOpen(false);
                   setVoidReason('');
                 }}
-                className="px-4 py-2 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-mono text-[#334155]"
+                className="px-4 py-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/15 text-xs font-mono text-[#171214]"
               >
                 Cancel
               </button>
@@ -1959,24 +2087,18 @@ export const AdminDashboard: React.FC = () => {
           DELETE RESTAURANT CONFIRMATION MODAL
          ========================================================= */}
       {venueToDelete && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#111827]">
-            <h3 className="text-lg font-serif font-bold text-red-700">
-              Delete {venueToDelete.name}?
-            </h3>
-            <p className="text-xs text-[#475569]">
-              Are you sure you want to remove{' '}
-              <span className="font-mono font-bold text-[#B45309]">
-                {venueToDelete.restaurant_code}
-              </span>{' '}
-              ({venueToDelete.area})? This action cannot be undone.
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white border border-[#3B2B1B]/20 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#171214]">
+            <h3 className="text-lg font-serif font-bold text-red-700">Delete {venueToDelete.name}?</h3>
+            <p className="text-xs text-[#6E655A]">
+              Are you sure you want to remove <span className="font-mono font-bold text-[#D97724]">{venueToDelete.restaurant_code}</span> ({venueToDelete.area})? This action cannot be undone.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 disabled={deletingVenue}
                 onClick={() => setVenueToDelete(null)}
-                className="px-4 py-2 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-mono text-[#334155]"
+                className="px-4 py-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/15 text-xs font-mono text-[#171214]"
               >
                 Cancel
               </button>
@@ -1989,6 +2111,263 @@ export const AdminDashboard: React.FC = () => {
                 {deletingVenue ? 'Deleting...' : 'Delete Restaurant'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          ADD STAFF MODAL
+         ========================================================= */}
+      {staffModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white border border-[#3B2B1B]/20 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#171214]">
+            <div className="flex items-center justify-between border-b border-[#3B2B1B]/10 pb-3">
+              <h3 className="text-lg font-serif font-bold text-[#171214]">Add New Venue Staff</h3>
+              <button
+                type="button"
+                onClick={() => setStaffModalOpen(false)}
+                className="text-[#6E655A] hover:text-[#171214]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {staffModalError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-mono">
+                {staffModalError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateStaffSubmit} className="space-y-3">
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Siyabonga Dlamini"
+                  value={newStaffName}
+                  onChange={(e) => setNewStaffName(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] focus:outline-none focus:border-[#D97724]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="staff@venue.co.za"
+                  value={newStaffEmail}
+                  onChange={(e) => setNewStaffEmail(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#171214] focus:outline-none focus:border-[#D97724]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Temporary Password</label>
+                <input
+                  type="text"
+                  required
+                  value={newStaffPassword}
+                  onChange={(e) => setNewStaffPassword(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs font-mono text-[#111827] focus:outline-none focus:border-[#D97724]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Assigned Restaurant</label>
+                <select
+                  required
+                  value={newStaffVenueId}
+                  onChange={(e) => setNewStaffVenueId(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                >
+                  <option value="">Select Restaurant...</option>
+                  {venuesList.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} ({v.restaurant_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStaffModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/15 text-xs font-mono text-[#171214]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={staffModalLoading}
+                  className="px-4 py-2 rounded-xl bg-[#171214] text-[#F8F5F0] text-xs font-mono font-bold uppercase disabled:opacity-50"
+                >
+                  {staffModalLoading ? 'Creating...' : 'Create Staff Account'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          ADD MEMBER MODAL
+         ========================================================= */}
+      {memberModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white border border-[#3B2B1B]/20 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-[#171214]">
+            <div className="flex items-center justify-between border-b border-[#3B2B1B]/10 pb-3">
+              <h3 className="text-lg font-serif font-bold text-[#171214]">Add New Club Member</h3>
+              <button
+                type="button"
+                onClick={() => setMemberModalOpen(false)}
+                className="text-[#6E655A] hover:text-[#171214]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {memberModalError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-mono">
+                {memberModalError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateMemberSubmit} className="space-y-3">
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Nomvula Khumalo"
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="member@domain.co.za"
+                  value={newMemberEmail}
+                  onChange={(e) => setNewMemberEmail(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Temporary Password</label>
+                <input
+                  type="text"
+                  required
+                  value={newMemberPassword}
+                  onChange={(e) => setNewMemberPassword(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs font-mono text-[#111827] focus:outline-none focus:border-[#D97724]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-mono uppercase font-bold text-[#6E655A] mb-1">Membership Plan</label>
+                <select
+                  required
+                  value={newMemberTier}
+                  onChange={(e) => setNewMemberTier(e.target.value as MembershipTier)}
+                  className="w-full px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl text-xs text-[#111827] focus:outline-none focus:border-[#D97724]"
+                >
+                  <option value="free">Free — R0/mo</option>
+                  <option value="student">Student — R50/mo</option>
+                  <option value="family">Family — R100/mo</option>
+                </select>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setMemberModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/15 text-xs font-mono text-[#171214]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={memberModalLoading}
+                  className="px-4 py-2 rounded-xl bg-[#171214] text-[#F8F5F0] text-xs font-mono font-bold uppercase disabled:opacity-50"
+                >
+                  {memberModalLoading ? 'Creating...' : 'Create Member Account'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          4-DIGIT PIN SECURITY MODAL
+         ========================================================= */}
+      {pinModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white border border-[#3B2B1B]/20 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl text-[#171214]">
+            <div className="flex items-center justify-between border-b border-[#3B2B1B]/10 pb-3">
+              <h3 className="text-base font-serif font-bold text-[#171214]">Admin Security PIN Required</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setPinModalOpen(false);
+                  setEnteredPin('');
+                  setPinError(null);
+                }}
+                className="text-[#6E655A] hover:text-[#171214]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#6E655A]">
+              Enter the 4-digit admin security PIN (default: <strong className="font-mono text-[#D97724]">2026</strong>) to reveal this row password.
+            </p>
+
+            {pinError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-mono">
+                {pinError}
+              </div>
+            )}
+
+            <form onSubmit={handlePinSubmit} className="space-y-3">
+              <input
+                type="password"
+                maxLength={4}
+                autoFocus
+                placeholder="••••"
+                value={enteredPin}
+                onChange={(e) => setEnteredPin(e.target.value)}
+                className="w-full text-center tracking-widest text-lg px-3 py-2 bg-[#F5F2EB] border border-[#3B2B1B]/15 rounded-xl font-mono text-[#171214] focus:outline-none focus:border-[#D97724]"
+              />
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinModalOpen(false);
+                    setEnteredPin('');
+                    setPinError(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#F5F2EB] border border-[#3B2B1B]/15 text-xs font-mono text-[#171214]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#171214] text-[#F8F5F0] text-xs font-mono font-bold uppercase"
+                >
+                  Unlock
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
